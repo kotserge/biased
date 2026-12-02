@@ -7,20 +7,32 @@ import platform
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from biased.core.settings import section
+
 logger = logging.getLogger(__name__)
 
-# Environment variables holding the scheduler's job id, first match wins
-JOB_ID_VARIABLES = ("SLURM_JOB_ID", "PBS_JOBID", "LSB_JOBID", "JOB_ID")
-LOCK_FILES = ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "conda-lock.yml")
-DEVICE_VARIABLES = ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "SLURM_JOB_GPUS")
+
+@dataclass(frozen=True)
+class ProvenanceSettings:
+    """The ``[provenance]`` settings; see ``defaults.toml``."""
+
+    job_id_variables: tuple[str, ...]
+    device_variables: tuple[str, ...]
+    lock_files: tuple[str, ...]
+
+
+def _settings() -> ProvenanceSettings:
+    return section("provenance", ProvenanceSettings)
 
 
 def process() -> dict[str, Any]:
     """The current process: argv, host, pid, cwd, Python, scheduler job id and visible devices."""
-    job_id = next((os.environ[name] for name in JOB_ID_VARIABLES if name in os.environ), "")
+    settings = _settings()
+    job_id = next((os.environ[n] for n in settings.job_id_variables if n in os.environ), "")
     return {
         "argv": sys.argv,
         "host": platform.node(),
@@ -28,7 +40,7 @@ def process() -> dict[str, Any]:
         "cwd": os.getcwd(),
         "python": sys.version.split()[0],
         "job_id": job_id,
-        "devices": {name: os.environ[name] for name in DEVICE_VARIABLES if name in os.environ},
+        "devices": {n: os.environ[n] for n in settings.device_variables if n in os.environ},
     }
 
 
@@ -72,14 +84,14 @@ def source_patch(root: Path) -> str:
 
 
 def lock_files(cwd: Path, stop: Path | None) -> list[Path]:
-    """The nearest of each :data:`LOCK_FILES` name, searching ``cwd`` and up to ``stop``.
+    """The nearest file of each ``[provenance]`` ``lock_files`` name, from ``cwd`` up to ``stop``.
 
     Without ``stop`` (outside git) only ``cwd`` is searched.
     """
     found: dict[str, Path] = {}
     directories = [cwd, *cwd.parents] if stop is not None else [cwd]
     for directory in directories:
-        for name in LOCK_FILES:
+        for name in _settings().lock_files:
             path = directory / name
             if name not in found and path.is_file():
                 found[name] = path

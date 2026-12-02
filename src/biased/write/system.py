@@ -9,11 +9,9 @@ from typing import Any
 import psutil
 
 from biased.core.io import append_jsonl
+from biased.write.settings import writer
 
 logger = logging.getLogger(__name__)
-
-# Seconds between samples
-SYSTEM_INTERVAL = 10.0
 
 
 def _nvml() -> Any | None:
@@ -53,7 +51,7 @@ def sample(nvml: Any | None) -> dict[str, float]:
 
 
 class Sampler:
-    """Append a sample to ``path`` at start, every :data:`SYSTEM_INTERVAL` seconds, and at stop.
+    """Append a sample to ``path`` at start, every ``[writer]`` ``system_interval``, and at stop.
 
     Parameters
     ----------
@@ -82,7 +80,7 @@ class Sampler:
 
     def _loop(self) -> None:
         self._write()
-        while not self._stop.wait(SYSTEM_INTERVAL):
+        while not self._stop.wait(writer().system_interval):
             self._write()
         self._write()
 

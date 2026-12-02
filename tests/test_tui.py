@@ -12,10 +12,9 @@ from test_run import WAIT, _toy, _wait_for_line
 from textual.widgets import Static
 
 import biased
-from biased.core import rules
 from biased.core.clock import now_iso
 from biased.core.ids import new_id
-from biased.core.layout import FORMAT, RUN_JSON, STATUS_JSON, SUMMARY_JSON
+from biased.core.layout import RunLayout, layout
 from biased.tui.app import SELECTED, Explorer, terminal_theme
 from biased.tui.data import Index, as_terminal_shows
 from biased.tui.views import MetricsView, OverviewView, SystemView, _section, shorten
@@ -160,7 +159,7 @@ async def test_narrow_terminals_hide_the_runs(tmp_path: Path) -> None:
         assert not app.query_one("#runs-pane").display
 
 
-async def test_live_run_updates_and_dies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_live_run_updates_and_dies(tmp_path: Path) -> None:
     app = Explorer(tmp_path)
     async with app.run_test(size=SIZE) as pilot:
         assert app.query_one(RunsTable).row_count == 0
@@ -193,8 +192,7 @@ async def test_live_run_updates_and_dies(tmp_path: Path, monkeypatch: pytest.Mon
         _wait_for_line(process, "hanging")
         process.kill()
         process.wait(WAIT)
-        monkeypatch.setattr(rules, "HEARTBEAT_TIMEOUT", 0.5)
-        time.sleep(1.0)
+        time.sleep(1.5)
         app.poll()
         await pilot.pause()
         table = app.query_one(RunsTable)
@@ -206,12 +204,13 @@ def _fake_runs(root: Path, count: int) -> None:
         run_id = new_id()
         directory = root / run_id
         directory.mkdir(parents=True)
-        meta = {"format": FORMAT, "id": run_id, "kind": "train", "created": now_iso()}
+        run = RunLayout(directory)
+        meta = {"format": layout().version, "id": run_id, "kind": "train", "created": now_iso()}
         meta |= {"parents": [], "group": "g", "tags": [], "directions": {}}
-        (directory / RUN_JSON).write_text(json.dumps(meta))
-        status = {"state": "finished", "heartbeat": time.time()}
-        (directory / STATUS_JSON).write_text(json.dumps(status))
-        (directory / SUMMARY_JSON).write_text("{}")
+        run.run.write_text(json.dumps(meta))
+        status = {"state": "finished", "heartbeat": time.time(), "heartbeat_interval": 5.0}
+        run.status.write_text(json.dumps(status))
+        run.summary.write_text("{}")
 
 
 async def test_a_thousand_runs_open_within_a_second(tmp_path: Path) -> None:

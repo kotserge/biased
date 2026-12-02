@@ -7,7 +7,7 @@ import yaml
 
 from biased.core.clock import age
 from biased.core.ids import new_id
-from biased.core.layout import DEFAULT_ROOT, DEFAULT_ROOT_ENV, root_dir
+from biased.core.layout import layout, root_dir
 from biased.read.stored import StoredRun, children, describe, find, run_dirs
 
 
@@ -46,7 +46,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands.add_parser("id", help="print a new run id").set_defaults(
         handler=lambda _: print(new_id())
     )
-    root_help = f"the run directory root (default ${DEFAULT_ROOT_ENV}, else ./{DEFAULT_ROOT})"
+    names = layout()
+    root_help = f"the run directory root (default ${names.root_env}, else ./{names.root})"
     ls = commands.add_parser("ls", help="list runs")
     ls.add_argument("--root", help=root_help)
     ls.set_defaults(handler=_ls)

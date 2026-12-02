@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from biased.core.ids import host_name
-from biased.core.layout import SEGMENT_JSON, SEGMENTS_DIR
+from biased.core.layout import RunLayout
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -88,12 +88,12 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return Tail(path).read_records()
 
 
-def read_segments(directory: Path) -> list[dict[str, Any]]:
-    """The ``segment.json`` objects of the run directory ``directory``, by segment number.
+def read_segments(run: RunLayout) -> list[dict[str, Any]]:
+    """The ``segment.json`` objects of ``run``, by segment number.
 
     Stops at the first segment whose ``segment.json`` is not visible yet.
     """
     segments = []
-    while segment := read_json(directory / SEGMENTS_DIR / str(len(segments)) / SEGMENT_JSON):
+    while segment := read_json(run.segment(len(segments))):
         segments.append(segment)
     return segments

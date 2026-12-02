@@ -1,0 +1,51 @@
+# The default settings of biased.
+# Override any key in $BIASED_SETTINGS, else $XDG_CONFIG_HOME/biased/settings.toml (~/.config when unset).
+# The override may only set keys present here; an empty table here takes any keys.
+# Writers and readers of the same runs must agree on [layout].
+
+[layout]
+# Readers refuse runs written with another version; bump it on any incompatible change
+version = 2
+# The directory of run directories, unless the variable `root_env` names one
+root = "runs"
+root_env = "BIASED_ROOT"
+# Holds the id of the open run; other ranks and child processes read it
+run_id_env = "BIASED_RUN_ID"
+run = "run.json"
+status = "status.json"
+summary = "summary.json"
+metrics = "metrics.jsonl"
+files = "files.jsonl"
+files_dir = "files"
+staging_dir = "files/.staging"
+system_dir = "system"
+logs_dir = "logs"
+segments_dir = "segments"
+segment = "segment.json"
+config = "config.yaml"
+source_patch = "source.patch"
+lock_dir = "lock"
+# Readers parse {host} and {rank} back out of the file names
+log_name = "{host}.rank{rank}.log"
+system_name = "{host}.jsonl"
+# The first line each process writes to its log; {started} is ISO 8601 UTC
+log_marker = "--- biased start {started} pid {pid} ---"
+
+[writer]
+# Seconds between flushes of buffered metrics and summary.json
+flush_interval = 2.0
+# Seconds between heartbeats; written into status.json for readers
+heartbeat_interval = 5.0
+# Seconds between system samples
+system_interval = 10.0
+
+[state]
+# A running run is dead after this many heartbeat intervals without one
+heartbeat_misses = 6
+
+[provenance]
+# Environment variables holding the scheduler's job id, first match wins
+job_id_variables = ["SLURM_JOB_ID", "PBS_JOBID", "LSB_JOBID", "JOB_ID"]
+device_variables = ["CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "SLURM_JOB_GPUS"]
+# Copied into each segment from the working directory up to the git root
+lock_files = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "conda-lock.yml"]

@@ -25,29 +25,8 @@ from biased.core.io import (
     write_json,
     write_text,
 )
-from biased.core.layout import (
-    CONFIG_YAML,
-    FILES_DIR,
-    FILES_JSONL,
-    FORMAT,
-    LOCK_DIR,
-    LOG_MARKER,
-    LOGS_DIR,
-    METRICS_JSONL,
-    RUN_ID_ENV,
-    RUN_JSON,
-    SEGMENT_JSON,
-    SEGMENTS_DIR,
-    SOURCE_PATCH,
-    STAGING_DIR,
-    STATUS_JSON,
-    SUMMARY_JSON,
-    SYSTEM_DIR,
-    log_name,
-    root_dir,
-)
+from biased.core.layout import RunLayout, layout, root_dir
 from biased.core.rules import (
-    HEARTBEAT_INTERVAL,
     Direction,
     State,
     plain_value,
@@ -57,12 +36,10 @@ from biased.core.rules import (
 )
 from biased.write import provenance
 from biased.write.capture import Capture
+from biased.write.settings import writer
 from biased.write.system import Sampler
 
 logger = logging.getLogger(__name__)
-
-# Seconds between flushes of buffered metrics and summary.json
-FLUSH_INTERVAL = 2.0
 
 
 @dataclass(frozen=True)
@@ -124,11 +101,12 @@ class Run:
     ) -> None:
         self.rank = _env_rank("RANK") if rank is None else rank
         self.local_rank = _env_rank("LOCAL_RANK") if local_rank is None else local_rank
-        resolved = id or os.environ.get(RUN_ID_ENV)
+        resolved = id or os.environ.get(layout().run_id_env)
         if resolved is None and self.rank != 0:
-            raise ValueError(f"rank {self.rank} needs a run id (id= or ${RUN_ID_ENV})")
+            raise ValueError(f"rank {self.rank} needs a run id (id= or ${layout().run_id_env})")
         self.id: str = resolved or new_id()
         self.dir = root_dir(root) / self.id
+        self.layout = RunLayout(self.dir)
         self.segment = -1
         self.host = host_name()
 
@@ -168,15 +146,15 @@ class Run:
     # __ Lifecycle _______
 
     def __enter__(self) -> Self:
-        (self.dir / LOGS_DIR).mkdir(parents=True, exist_ok=True)
-        (self.dir / SYSTEM_DIR).mkdir(exist_ok=True)
+        self.layout.logs.mkdir(parents=True, exist_ok=True)
+        self.layout.system.mkdir(exist_ok=True)
         if self.is_writer:
             self._open_segment()
-            self._previous_env = os.environ.get(RUN_ID_ENV)
-            os.environ[RUN_ID_ENV] = self.id
+            self._previous_env = os.environ.get(layout().run_id_env)
+            os.environ[layout().run_id_env] = self.id
         self._start_capture()
         if self.local_rank == 0:
-            self._sampler = Sampler(self.dir / SYSTEM_DIR / f"{self.host}.jsonl")
+            self._sampler = Sampler(self.layout.system_stream(self.host))
             self._sampler.start()
         self._install_signal_handler()
         return self
@@ -216,12 +194,12 @@ class Run:
 
     def _open_segment(self) -> None:
         """Create the run or the next segment of it, then start the flush thread."""
-        run_json = read_json(self.dir / RUN_JSON)
+        run_json = read_json(self.layout.run)
         if run_json is None:
             self._create()
         else:
             self.kind, self._directions = run_json["kind"], run_json["directions"]
-        self.segment = len(read_segments(self.dir))
+        self.segment = len(read_segments(self.layout))
         resumed_from = None if self.segment == 0 else self._resumed_from
         started = now_iso()
         self._write_segment(resumed_from, started)
@@ -232,6 +210,7 @@ class Run:
             "host": self.host,
             "pid": os.getpid(),
             "started": started,
+            "heartbeat_interval": writer().heartbeat_interval,
             "ended": None,
             "reason": None,
             "traceback": None,
@@ -242,9 +221,9 @@ class Run:
 
     def _create(self) -> None:
         write_json(
-            self.dir / RUN_JSON,
+            self.layout.run,
             {
-                "format": FORMAT,
+                "format": layout().version,
                 "id": self.id,
                 "kind": self.kind,
                 "created": now_iso(),
@@ -257,7 +236,7 @@ class Run:
 
     def _write_segment(self, resumed_from: int | None, started: str) -> None:
         """Write ``segments/<n>/``: segment.json, config.yaml, source.patch and lock/."""
-        directory = self.dir / SEGMENTS_DIR / str(self.segment)
+        directory = self.layout.segment_dir(self.segment)
         directory.mkdir(parents=True, exist_ok=True)
         cwd = Path.cwd()
         git_root = provenance.git_root(cwd)
@@ -265,16 +244,16 @@ class Run:
         # Provenance of the work tree and environment
         git = provenance.git_state(git_root) if git_root else None
         if git_root is not None:
-            write_text(directory / SOURCE_PATCH, provenance.source_patch(git_root))
+            write_text(self.layout.source_patch(self.segment), provenance.source_patch(git_root))
         locks = provenance.lock_files(cwd, git_root)
         if locks:
-            (directory / LOCK_DIR).mkdir(exist_ok=True)
+            self.layout.lock_dir(self.segment).mkdir(exist_ok=True)
         for path in locks:
-            shutil.copy2(path, directory / LOCK_DIR / path.name)
+            shutil.copy2(path, self.layout.lock_dir(self.segment) / path.name)
 
-        write_text(directory / CONFIG_YAML, yaml.safe_dump(self._config, sort_keys=False))
+        write_text(self.layout.config(self.segment), yaml.safe_dump(self._config, sort_keys=False))
         write_json(
-            directory / SEGMENT_JSON,
+            self.layout.segment(self.segment),
             {
                 "segment": self.segment,
                 "resumed_from": resumed_from,
@@ -286,14 +265,14 @@ class Run:
         )
 
     def _rebuild_summary(self) -> None:
-        resumed = [segment["resumed_from"] for segment in read_segments(self.dir)]
-        records = visible(read_jsonl(self.dir / METRICS_JSONL), resumed)
+        resumed = [segment["resumed_from"] for segment in read_segments(self.layout)]
+        records = visible(read_jsonl(self.layout.metrics), resumed)
         self._summary = summarize(records, self._directions)
-        write_json(self.dir / SUMMARY_JSON, self._summary)
+        write_json(self.layout.summary, self._summary)
 
     def _start_capture(self) -> None:
-        marker = LOG_MARKER.format(started=now_iso(), pid=os.getpid())
-        self._capture = Capture(self.dir / LOGS_DIR / log_name(self.host, self.rank))
+        marker = layout().marker(now_iso(), os.getpid())
+        self._capture = Capture(self.layout.log(self.host, self.rank))
         self._capture.start(marker)
 
     def _stop_capture(self, text: str | None) -> None:
@@ -319,16 +298,16 @@ class Run:
 
     def _restore_env(self) -> None:
         if self._previous_env is None:
-            os.environ.pop(RUN_ID_ENV, None)
+            os.environ.pop(layout().run_id_env, None)
         else:
-            os.environ[RUN_ID_ENV] = self._previous_env
+            os.environ[layout().run_id_env] = self._previous_env
 
     # __ Writes _______
 
     def _write_status(self, **changes: Any) -> None:
         self._status |= changes
         self._status["heartbeat"] = time.time()
-        write_json(self.dir / STATUS_JSON, self._status)
+        write_json(self.layout.status, self._status)
 
     def _flush(self) -> None:
         """Append buffered metrics and replace summary.json if it changed."""
@@ -336,16 +315,16 @@ class Run:
             records, self._buffer = self._buffer, []
             summary = self._summary if self._summary_dirty else None
             self._summary_dirty = False
-            append_jsonl(self.dir / METRICS_JSONL, records)
+            append_jsonl(self.layout.metrics, records)
             if summary is not None:
-                write_json(self.dir / SUMMARY_JSON, summary)
+                write_json(self.layout.summary, summary)
 
     def _flush_loop(self) -> None:
         last_heartbeat = time.monotonic()
-        while not self._stop.wait(FLUSH_INTERVAL):
+        while not self._stop.wait(writer().flush_interval):
             try:
                 self._flush()
-                if time.monotonic() - last_heartbeat >= HEARTBEAT_INTERVAL:
+                if time.monotonic() - last_heartbeat >= writer().heartbeat_interval:
                     self._write_status()
                     last_heartbeat = time.monotonic()
             except OSError:
@@ -381,7 +360,7 @@ class Run:
 
     def staging(self, name: str) -> Path:
         """A path under the run directory, the same on every rank, to write a file to store."""
-        directory = self.dir / STAGING_DIR
+        directory = self.layout.staging
         directory.mkdir(parents=True, exist_ok=True)
         return directory / name
 
@@ -423,7 +402,7 @@ class Run:
             return None
         source = Path(source)
         step = self.step if step is None else step
-        relative = Path(FILES_DIR, kind, str(self.segment), str(step), name or source.name)
+        relative = self.layout.stored(kind, self.segment, step, name or source.name)
         destination = self.dir / relative
         if destination.exists():
             raise FileExistsError(destination)
@@ -448,5 +427,5 @@ class Run:
             "path": str(relative),
         }
         with self._lock:
-            append_jsonl(self.dir / FILES_JSONL, [record])
+            append_jsonl(self.layout.files, [record])
         return str(relative)

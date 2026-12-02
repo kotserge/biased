@@ -8,16 +8,7 @@ from typing import Any
 
 from biased.core.clock import parse_iso
 from biased.core.io import Tail, read_json, read_segments
-from biased.core.layout import (
-    FILES_JSONL,
-    LOG_MARKER_PATTERN,
-    METRICS_JSONL,
-    RUN_JSON,
-    SEGMENT_JSON,
-    SEGMENTS_DIR,
-    STATUS_JSON,
-    SYSTEM_DIR,
-)
+from biased.core.layout import RunLayout, layout
 from biased.core.rules import State, resolve_state, visible
 
 TERMINAL = (State.FINISHED, State.FAILED, State.INTERRUPTED)
@@ -76,16 +67,16 @@ class Index:
             if name in self.entries:
                 continue
             directory = self.root / name
-            meta = read_json(directory / RUN_JSON)
+            meta = read_json(RunLayout(directory).run)
             if meta is None:
                 continue
-            status = read_json(directory / STATUS_JSON) or {}
+            status = read_json(RunLayout(directory).status) or {}
             self.entries[name] = Entry(directory, meta, status)
             changed = True
         for entry in self.entries.values():
             if entry.status and State(entry.status["state"]) in TERMINAL:
                 continue
-            status = read_json(entry.dir / STATUS_JSON) or {}
+            status = read_json(RunLayout(entry.dir).status) or {}
             changed |= status != entry.status
             entry.status = status
         return changed
@@ -120,13 +111,13 @@ class Streams:
     records: list[dict[str, Any]] = field(default_factory=list)
     files: list[dict[str, Any]] = field(default_factory=list)
     system: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    _tails: dict[str, Tail] = field(default_factory=dict)
+    _tails: dict[Path, Tail] = field(default_factory=dict)
     _visible: list[dict[str, Any]] | None = None
 
-    def _tail(self, relative: str) -> Tail:
-        if relative not in self._tails:
-            self._tails[relative] = Tail(self.dir / relative)
-        return self._tails[relative]
+    def _tail(self, path: Path) -> Tail:
+        if path not in self._tails:
+            self._tails[path] = Tail(path)
+        return self._tails[path]
 
     def refresh(self) -> bool:
         """Read what was appended since the last call; whether anything changed.
@@ -134,20 +125,20 @@ class Streams:
         A new segment re-applies the resume rule to everything read so far.
         """
         changed = False
-        next_segment = self.dir / SEGMENTS_DIR / str(len(self.segments)) / SEGMENT_JSON
-        if next_segment.exists():
-            self.segments = read_segments(self.dir)
+        run = RunLayout(self.dir)
+        if run.segment(len(self.segments)).exists():
+            self.segments = read_segments(run)
             changed = True
 
-        records = self._tail(METRICS_JSONL).read_records()
+        records = self._tail(run.metrics).read_records()
         self.records += records
-        files = self._tail(FILES_JSONL).read_records()
+        files = self._tail(run.files).read_records()
         self.files += files
         changed |= bool(records or files)
 
-        for path in sorted((self.dir / SYSTEM_DIR).glob("*.jsonl")):
-            samples = self._tail(f"{SYSTEM_DIR}/{path.name}").read_records()
-            self.system.setdefault(path.stem, []).extend(samples)
+        for host, path in run.system_streams().items():
+            samples = self._tail(path).read_records()
+            self.system.setdefault(host, []).extend(samples)
             changed |= bool(samples)
 
         if changed:
@@ -228,7 +219,7 @@ def label_markers(text: str, segments: list[dict[str, Any]]) -> str:
     starts = [parse_iso(segment["started"]) for segment in segments]
     lines = []
     for line in text.splitlines(keepends=True):
-        match = LOG_MARKER_PATTERN.match(line.rstrip("\n"))
+        match = layout().parse_marker(line.rstrip("\n"))
         if match is not None:
             started = parse_iso(match["started"])
             nearest = min(range(len(starts)), key=lambda n: abs(starts[n] - started))

@@ -23,7 +23,7 @@ from lightning.fabric.utilities.rank_zero import rank_zero_only
 from lightning.pytorch.callbacks import Checkpoint as LightningCheckpoint
 from lightning.pytorch.loggers import Logger as LightningLogger
 
-from biased.core.layout import RUN_ID_ENV, RUN_JSON, root_dir
+from biased.core.layout import RunLayout, layout, root_dir
 from biased.read.stored import StoredRun
 from biased.write.run import Parent, Run
 
@@ -192,12 +192,12 @@ def start(
     """
     rank, local_rank = _ranks()
     root_path = root_dir(root)
-    run_id = id or os.environ.get(RUN_ID_ENV)
+    run_id = id or os.environ.get(layout().run_id_env)
 
     # Resume from a checkpoint of this run when it exists
     resume = None
     run_dir = root_path / run_id if run_id else None
-    if run_dir is not None and (run_dir / RUN_JSON).is_file():
+    if run_dir is not None and RunLayout(run_dir).run.is_file():
         resume = _checkpoint(run_dir, resume_from)
 
     # Each parent's checkpoint

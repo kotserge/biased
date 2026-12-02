@@ -13,7 +13,7 @@ import yaml
 import biased
 from biased.cli import main as cli_main
 from biased.core.ids import host_name
-from biased.core.rules import HEARTBEAT_TIMEOUT, resolve_state
+from biased.core.rules import heartbeat_timeout, resolve_state
 
 TOY = Path(__file__).with_name("toy.py")
 # Seconds to wait for a toy run to reach a state
@@ -90,7 +90,7 @@ def test_sigkill_is_dead_after_the_heartbeat_timeout(tmp_path: Path) -> None:
 
     status = biased.load(run_id, tmp_path).status
     assert resolve_state(status) is biased.State.RUNNING
-    later = status["heartbeat"] + HEARTBEAT_TIMEOUT + 1
+    later = status["heartbeat"] + heartbeat_timeout(status) + 1
     assert resolve_state(status, now=later) is biased.State.DEAD
 
 

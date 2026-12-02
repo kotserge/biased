@@ -10,21 +10,7 @@ import pandas as pd
 import yaml
 
 from biased.core.io import read_json, read_jsonl, read_segments
-from biased.core.layout import (
-    CONFIG_YAML,
-    FILES_JSONL,
-    FORMAT,
-    LOCK_DIR,
-    LOG_NAME_PATTERN,
-    LOGS_DIR,
-    METRICS_JSONL,
-    RUN_JSON,
-    SEGMENTS_DIR,
-    STATUS_JSON,
-    SUMMARY_JSON,
-    SYSTEM_DIR,
-    root_dir,
-)
+from biased.core.layout import RunLayout, layout, root_dir
 from biased.core.rules import State, resolve_state, visible
 
 
@@ -37,7 +23,7 @@ def run_dirs(root: str | os.PathLike[str] | None = None) -> Iterator[Path]:
     if not directory.is_dir():
         return
     for path in sorted(directory.iterdir()):
-        if (path / RUN_JSON).is_file():
+        if RunLayout(path).run.is_file():
             yield path
 
 
@@ -67,16 +53,19 @@ class StoredRun:
     meta: dict[str, Any] = field(init=False)
     status: dict[str, Any] = field(init=False)
     segments: list[dict[str, Any]] = field(init=False)
+    layout: RunLayout = field(init=False)
 
     def __post_init__(self) -> None:
-        meta = read_json(self.dir / RUN_JSON)
+        self.layout = RunLayout(self.dir)
+        meta = read_json(self.layout.run)
         if meta is None:
-            raise FileNotFoundError(self.dir / RUN_JSON)
-        if meta["format"] != FORMAT:
-            raise ValueError(f"{self.dir}: format {meta['format']}, this reader reads {FORMAT}")
+            raise FileNotFoundError(self.layout.run)
+        version = layout().version
+        if meta["format"] != version:
+            raise ValueError(f"{self.dir}: format {meta['format']}, this reader reads {version}")
         self.meta = meta
-        self.status = read_json(self.dir / STATUS_JSON) or {}
-        self.segments = read_segments(self.dir)
+        self.status = read_json(self.layout.status) or {}
+        self.segments = read_segments(self.layout)
 
     @property
     def id(self) -> str:
@@ -97,17 +86,16 @@ class StoredRun:
         """The config of ``segment``, by default the latest."""
         if not self.segments:
             return {}
-        number = self.segments[segment]["segment"]
-        path = self.dir / SEGMENTS_DIR / str(number) / CONFIG_YAML
+        path = self.layout.config(self.segments[segment]["segment"])
         return yaml.safe_load(path.read_text()) or {}
 
     def summary(self) -> dict[str, dict[str, Any]]:
         """``summary.json``: last and best value per metric over visible records."""
-        return read_json(self.dir / SUMMARY_JSON) or {}
+        return read_json(self.layout.summary) or {}
 
     def metric_records(self) -> list[dict[str, Any]]:
         """The visible ``metrics.jsonl`` objects, in order."""
-        return visible(read_jsonl(self.dir / METRICS_JSONL), self.resumed_from)
+        return visible(read_jsonl(self.layout.metrics), self.resumed_from)
 
     def metrics(self) -> pd.DataFrame:
         """The visible metrics: columns ``segment``, ``step``, ``time`` and one per metric."""
@@ -119,7 +107,7 @@ class StoredRun:
 
     def files(self, kind: str | None = None) -> list[dict[str, Any]]:
         """The visible ``files.jsonl`` objects, of ``kind`` when given."""
-        records = visible(read_jsonl(self.dir / FILES_JSONL), self.resumed_from)
+        records = visible(read_jsonl(self.layout.files), self.resumed_from)
         return [record for record in records if kind is None or record["kind"] == kind]
 
     def latest_file(self, kind: str) -> dict[str, Any] | None:
@@ -130,24 +118,14 @@ class StoredRun:
     def system(self) -> dict[str, pd.DataFrame]:
         """Per host, its system samples: column ``time`` and one per quantity."""
         tables = {}
-        for path in sorted((self.dir / SYSTEM_DIR).glob("*.jsonl")):
+        for host, path in self.layout.system_streams().items():
             rows = [{"time": r["time"], **r["values"]} for r in read_jsonl(path)]
-            tables[path.stem] = pd.DataFrame(rows)
+            tables[host] = pd.DataFrame(rows)
         return tables
 
     def logs(self) -> list[Path]:
-        """The log files; see :func:`log_files`."""
-        return log_files(self.dir)
-
-
-def log_files(directory: Path) -> list[Path]:
-    """The log files of the run directory ``directory``, by rank, then host."""
-    found = []
-    for path in (directory / LOGS_DIR).glob("*.log"):
-        match = LOG_NAME_PATTERN.match(path.name)
-        if match is not None:
-            found.append((int(match["rank"]), match["host"], path))
-    return [path for _, _, path in sorted(found)]
+        """The log files, by rank, then host."""
+        return self.layout.log_files()
 
 
 def load(id: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
@@ -179,7 +157,7 @@ def children(id: str, root: str | os.PathLike[str] | None = None) -> list[str]:
     """The ids of the runs that name ``id`` as a parent."""
     found = []
     for path in run_dirs(root):
-        meta = read_json(path / RUN_JSON) or {}
+        meta = read_json(RunLayout(path).run) or {}
         if any(parent["id"] == id for parent in meta.get("parents", [])):
             found.append(meta["id"])
     return found
@@ -193,7 +171,7 @@ def describe(run: StoredRun, children: list[str]) -> dict[str, Any]:
     """
     segment = run.segments[-1] if run.segments else {}
     process = segment.get("process", {})
-    lock_dir = run.dir / SEGMENTS_DIR / str(len(run.segments) - 1) / LOCK_DIR
+    lock_dir = run.layout.lock_dir(len(run.segments) - 1)
     return {
         "id": run.id,
         "kind": run.meta["kind"],

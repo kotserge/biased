@@ -3,12 +3,11 @@
 import math
 import time
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-# Seconds between heartbeats; a reader calls a `running` run `dead` after HEARTBEAT_TIMEOUT
-HEARTBEAT_INTERVAL = 5.0
-HEARTBEAT_TIMEOUT = 6 * HEARTBEAT_INTERVAL
+from biased.core.settings import section
 
 
 class State(StrEnum):
@@ -122,10 +121,22 @@ def visible[T: Mapping[str, Any]](
 # __ State _______
 
 
+@dataclass(frozen=True)
+class StateSettings:
+    """The ``[state]`` settings; see ``defaults.toml``."""
+
+    heartbeat_misses: int
+
+
+def heartbeat_timeout(status: Mapping[str, Any]) -> float:
+    """Seconds without a heartbeat after which the ``running`` run of ``status.json`` is dead."""
+    return section("state", StateSettings).heartbeat_misses * status["heartbeat_interval"]
+
+
 def resolve_state(status: Mapping[str, Any], now: float | None = None) -> State:
     """The state of ``status.json``, ``dead`` for a ``running`` run with a stale heartbeat."""
     state = State(status["state"])
     now = time.time() if now is None else now
-    if state is State.RUNNING and now - status["heartbeat"] > HEARTBEAT_TIMEOUT:
+    if state is State.RUNNING and now - status["heartbeat"] > heartbeat_timeout(status):
         return State.DEAD
     return state
