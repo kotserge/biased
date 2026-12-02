@@ -23,12 +23,10 @@ from lightning.fabric.utilities.rank_zero import rank_zero_only
 from lightning.pytorch.callbacks import Checkpoint as LightningCheckpoint
 from lightning.pytorch.loggers import Logger as LightningLogger
 
-from biased.core.layout import RunLayout, layout, root_dir
+from biased.core.layout import layout, root_dir
 from biased.core.schema import Parent
-from biased.read.stored import StoredRun
+from biased.read.resume import CHECKPOINT, resolve_parents, resume_point
 from biased.write.run import Run
-
-CHECKPOINT = "checkpoint"
 
 
 def _ranks() -> tuple[int, int]:
@@ -39,24 +37,6 @@ def _ranks() -> tuple[int, int]:
         local_rank = int(os.environ.get("LOCAL_RANK", "0"))
     # Lightning sets `rank` on the decorator at import, from RANK, LOCAL_RANK or SLURM_PROCID
     return getattr(rank_zero_only, "rank", 0), local_rank
-
-
-def _checkpoint(run_dir: Path, file: str | None) -> tuple[str, int] | None:
-    """The checkpoint ``file`` of a run (its latest when ``None``) and its step.
-
-    Raises
-    ------
-    LookupError
-        When ``file`` is not a visible checkpoint of the run.
-    """
-    stored = StoredRun(run_dir)
-    if file is None:
-        record = stored.latest_file(CHECKPOINT)
-        return (record["path"], record["step"]) if record else None
-    for record in stored.files(CHECKPOINT):
-        if record["path"] == file:
-            return file, record["step"]
-    raise LookupError(f"{run_dir.name} has no checkpoint {file}")
 
 
 class Logger(LightningLogger):
@@ -169,22 +149,22 @@ def start(
     config: Mapping[str, Any] | None = None,
     parents: Sequence[str | Parent] = (),
     resume_from: str | None = None,
-    **run_kwargs: Any,
+    group: str = "",
+    tags: Sequence[str] = (),
+    directions: Mapping[str, str] | None = None,
 ) -> Iterator[Session]:
     """Open a run for a Lightning entry point, resuming it when ``id`` exists.
 
     Parameters
     ----------
-    root, id, kind, config
+    root, id, kind, config, group, tags, directions
         As for :class:`~biased.write.run.Run`; ``id`` also comes from ``$BIASED_RUN_ID``.
     parents : Sequence[str | Parent]
-        Parent run ids, or :class:`~biased.write.run.Parent` to name the file to load; a bare id
-        loads the parent's latest checkpoint.
+        Parent run ids, or :class:`~biased.core.schema.Parent` to name the file to load; a bare
+        id loads the parent's latest checkpoint.
     resume_from : str | None
         On resume, the checkpoint to load (its path in the run, as in ``files.jsonl``); by
         default the latest.
-    **run_kwargs
-        Passed to :class:`~biased.write.run.Run` (``group``, ``tags``, ``directions``).
 
     Raises
     ------
@@ -194,37 +174,26 @@ def start(
     rank, local_rank = _ranks()
     root_path = root_dir(root)
     run_id = id or os.environ.get(layout().run_id_env)
-
-    # Resume from a checkpoint of this run when it exists
-    resume = None
-    run_dir = root_path / run_id if run_id else None
-    if run_dir is not None and RunLayout(run_dir).run.is_file():
-        resume = _checkpoint(run_dir, resume_from)
-
-    # Each parent's checkpoint
-    resolved: list[Parent] = []
-    for parent in parents:
-        parent = Parent(parent) if isinstance(parent, str) else parent
-        found = _checkpoint(root_path / parent.id, parent.file)
-        if found is None:
-            raise LookupError(f"parent {parent.id} has no checkpoint")
-        resolved.append(Parent(parent.id, found[0]))
+    resume = resume_point(root_path, run_id, path=resume_from, kind=CHECKPOINT)
+    resolved = resolve_parents(root_path, parents, kind=CHECKPOINT)
 
     run = Run(
         root_path,
         id=run_id,
         kind=kind,
         parents=resolved,
+        group=group,
+        tags=tags,
         config=config,
-        resumed_from=resume[1] if resume else 0,
+        directions=directions,
+        resumed_from=resume["step"] if resume else 0,
         rank=rank,
         local_rank=local_rank,
-        **run_kwargs,
     )
     with run:
         yield Session(
             run=run,
             logger=Logger(run),
-            resume_checkpoint=run.dir / resume[0] if resume else None,
+            resume_checkpoint=run.dir / resume["path"] if resume else None,
             parent_checkpoints={p.id: root_path / p.id / str(p.file) for p in resolved},
         )

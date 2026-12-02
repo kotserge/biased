@@ -132,6 +132,21 @@ class StoredRun:
         records = self.files(kind)
         return max(reversed(records), key=lambda r: r["step"]) if records else None
 
+    def find_file(self, kind: str, path: str | None = None) -> FileRecord | None:
+        """The visible file of ``kind`` at ``path`` (as in ``files.jsonl``), else the latest.
+
+        Raises
+        ------
+        LookupError
+            When ``path`` is given but is not a visible file of ``kind``.
+        """
+        if path is None:
+            return self.latest_file(kind)
+        for record in self.files(kind):
+            if record["path"] == path:
+                return record
+        raise LookupError(f"{self.id} has no {kind} {path}")
+
     def system(self) -> dict[str, pd.DataFrame]:
         """Per host, its system samples: column ``time`` and one per quantity."""
         tables = {}
