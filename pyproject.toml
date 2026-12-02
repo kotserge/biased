@@ -77,6 +77,7 @@ venv = ".venv"
 typeCheckingMode = "standard"
 include = ["src", "tests"]
 reportMissingTypeStubs = false
+reportDeprecated = "error"
 
 [tool.importlinter]
 root_package = "biased"

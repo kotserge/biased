@@ -11,7 +11,7 @@ Examples
 """
 
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -219,7 +219,7 @@ def start(
     resume_from: str | None = None,
     tags: Sequence[str] = (),
     directions: Mapping[str, str] | None = None,
-) -> Iterator[Session]:
+) -> Generator[Session]:
     """Open a run for a Lightning entry point, resuming it when ``run_id`` exists.
 
     Parameters

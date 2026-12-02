@@ -7,7 +7,7 @@ import signal
 import threading
 import time
 import traceback
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -203,7 +203,7 @@ class Run:
         return State.FAILED, f"{type(exc).__name__}: {exc}", text
 
     @contextmanager
-    def _capturing(self) -> Iterator[None]:
+    def _capturing(self) -> Generator[None]:
         """Tee the console into this rank's log; a failure's traceback goes into the log too.
 
         Yields
@@ -232,7 +232,7 @@ class Run:
             capture.close()
 
     @contextmanager
-    def _writing(self) -> Iterator[None]:
+    def _writing(self) -> Generator[None]:
         """Open the segment and flush in the background; write the final status at the end.
 
         Yields
