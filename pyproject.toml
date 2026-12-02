@@ -35,6 +35,7 @@ dev = [
     "textual>=0.80",
     "textual-plotext>=1.0",
     "import-linter>=2.17",
+    "pydoclint>=0.12.0",
 ]
 
 [tool.uv.sources]
@@ -60,6 +61,8 @@ line-length = 100
 select = ["E", "F", "I", "UP", "B", "D", "ANN", "A", "SIM", "RUF"]
 # D105/D107: documented by the class; D401: noun-phrase summaries; ANN401: Any at boundaries
 ignore = ["D105", "D107", "D401", "ANN401"]
+# pydoclint codes in noqa markers: pydoclint, not ruff, checks them
+external = ["DOC"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
@@ -87,3 +90,14 @@ layers = [
     "biased.read | biased.write",
     "biased.core",
 ]
+
+[tool.pydoclint]
+style = "numpy"
+# Summary-only docstrings are checked too: every documented argument, return and raise
+skip-checking-short-docstrings = false
+arg-type-hints-in-docstring = true
+check-return-types = true
+# Settings dataclass fields are documented in defaults.toml
+check-class-attributes = false
+# Properties read as attributes (numpy style): a summary, no Returns section
+treat-property-methods-as-class-attributes = true

@@ -69,16 +69,24 @@ class Run:
     run_id : str | None
         The run to create or resume; ``None`` reads the ``[layout]`` ``run_id_env`` variable,
         else takes a new id. A rank other than 0 must get its id from one of the two.
-    kind, parents, tags, directions
-        Fixed when the run is created and ignored on resume. ``directions`` maps metric names to
-        ``"min"`` or ``"max"``, which decides their best value in the summary.
+    kind : str
+        What the run does, such as ``train``; fixed when the run is created.
+    parents : Sequence[Parent]
+        The runs this run builds on; fixed when the run is created.
+    tags : Sequence[str]
+        Free labels; fixed when the run is created.
     config : Mapping[str, Any] | None
         This segment's resolved config, a nested mapping of YAML-safe values.
+    directions : Mapping[str, str] | None
+        Metric name to ``"min"`` or ``"max"``, which decides its best value in the summary;
+        fixed when the run is created.
     resumed_from : int
         On resume, the step of the loaded checkpoint; every earlier record with a larger step is
         hidden. Ignored for a new run.
-    rank, local_rank : int | None
-        This process's global and per-host rank; ``None`` reads ``RANK`` and ``LOCAL_RANK``.
+    rank : int | None
+        This process's global rank; ``None`` reads ``RANK``.
+    local_rank : int | None
+        This process's rank on its host; ``None`` reads ``LOCAL_RANK``.
 
     Raises
     ------
@@ -170,6 +178,20 @@ class Run:
         """The final state, its reason and the traceback of a failure.
 
         A received signal wins over the exception it raised.
+
+        Parameters
+        ----------
+        exc : BaseException | None
+            What ended the ``with`` block; ``None`` for a normal exit.
+
+        Returns
+        -------
+        State
+            ``finished``, ``interrupted`` or ``failed``.
+        str | None
+            The signal name, ``KeyboardInterrupt`` or the exception; ``None`` when finished.
+        str | None
+            The formatted traceback, only when failed.
         """
         if self._signal is not None:
             return State.INTERRUPTED, signal.Signals(self._signal).name, None
@@ -182,7 +204,18 @@ class Run:
 
     @contextmanager
     def _capturing(self) -> Iterator[None]:
-        """Tee the console into this rank's log; a failure's traceback goes into the log too."""
+        """Tee the console into this rank's log; a failure's traceback goes into the log too.
+
+        Yields
+        ------
+        None
+            While the console is captured.
+
+        Raises
+        ------
+        BaseException
+            Whatever the ``with`` block raised, once the log is closed.
+        """
         capture = Capture(self.layout.log(self.host, self.rank))
         capture.start(layout().marker(now_iso(), os.getpid()))
         error: BaseException | None = None
@@ -200,7 +233,18 @@ class Run:
 
     @contextmanager
     def _writing(self) -> Iterator[None]:
-        """Open the segment and flush in the background; write the final status at the end."""
+        """Open the segment and flush in the background; write the final status at the end.
+
+        Yields
+        ------
+        None
+            While the flush thread runs.
+
+        Raises
+        ------
+        BaseException
+            Whatever the ``with`` block raised, once the final status is written.
+        """
         self._open_segment()
         flusher = threading.Thread(target=self._flush_loop, name="biased-flush", daemon=True)
         flusher.start()
@@ -222,14 +266,26 @@ class Run:
             self._write_status()
 
     def _export_id(self, stack: ExitStack) -> None:
-        """Set the run id variable for child processes until ``stack`` unwinds."""
+        """Set the run id variable for child processes until ``stack`` unwinds.
+
+        Parameters
+        ----------
+        stack : ExitStack
+            Unwinding it restores the previous value, or unsets the variable.
+        """
         name = layout().run_id_env
         previous = os.environ.get(name)
         os.environ[name] = self.id
         stack.callback(_restore_env, name, previous)
 
     def _handle_sigterm(self, stack: ExitStack) -> None:
-        """Turn SIGTERM into an interrupted run until ``stack`` unwinds; main thread only."""
+        """Turn SIGTERM into an interrupted run until ``stack`` unwinds; main thread only.
+
+        Parameters
+        ----------
+        stack : ExitStack
+            Unwinding it restores the previous handler.
+        """
         if threading.current_thread() is not threading.main_thread():
             return
         previous = signal.signal(signal.SIGTERM, self._on_signal)
@@ -280,7 +336,15 @@ class Run:
         )
 
     def _write_segment(self, resumed_from: int | None, started: str) -> None:
-        """Write ``segments/<n>/``: segment.json, config.yaml, source.patch and lock/."""
+        """Write ``segments/<n>/``: segment.json, config.yaml, source.patch and lock/.
+
+        Parameters
+        ----------
+        resumed_from : int | None
+            The step of the loaded checkpoint; ``None`` for segment 0.
+        started : str
+            The segment start, ISO 8601 UTC.
+        """
         directory = self.layout.segment_dir(self.segment)
         directory.mkdir(parents=True, exist_ok=True)
         cwd = Path.cwd()
@@ -351,6 +415,14 @@ class Run:
 
         Further x-axes (epoch, samples) are plain entries of ``values``.
 
+        Parameters
+        ----------
+        values : Mapping[str, Any]
+            Metric name to a real number or a scalar exposing ``item()``; non-finite values are
+            recorded as ``null``.
+        step : int
+            Completed updates; at least the segment's last logged step.
+
         Raises
         ------
         ValueError
@@ -373,7 +445,18 @@ class Run:
             self._summary_dirty = True
 
     def staging(self, name: str) -> Path:
-        """A path under the run directory, the same on every rank, to write a file to store."""
+        """A path under the run directory, the same on every rank, to write a file to store.
+
+        Parameters
+        ----------
+        name : str
+            A file or directory name.
+
+        Returns
+        -------
+        Path
+            In the staging directory, which exists; the path itself is not created.
+        """
         directory = self.layout.staging
         directory.mkdir(parents=True, exist_ok=True)
         return directory / name

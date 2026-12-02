@@ -7,7 +7,13 @@ import uuid
 
 
 def host_name() -> str:
-    """The short host name, as used in ``system/<host>.jsonl`` and ``logs/<host>.rank<r>.log``."""
+    """The short host name, as used in ``system/<host>.jsonl`` and ``logs/<host>.rank<r>.log``.
+
+    Returns
+    -------
+    str
+        The host name up to its first dot.
+    """
     return socket.gethostname().split(".")[0]
 
 
@@ -18,6 +24,11 @@ def new_id() -> str:
     """A UUIDv7 (RFC 9562): 48 bits of Unix milliseconds, then random bits.
 
     Ids sort by creation time to the millisecond; within a process they strictly increase.
+
+    Returns
+    -------
+    str
+        The canonical 36-character form, hex digits with hyphens.
     """
     global _last_id
     milliseconds = time.time_ns() // 1_000_000

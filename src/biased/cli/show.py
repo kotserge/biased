@@ -9,14 +9,26 @@ from biased.read.stored import children, describe, find
 
 
 def register(commands: Commands) -> None:
-    """Add the command."""
+    """Add the command.
+
+    Parameters
+    ----------
+    commands : Commands
+        The subparsers of ``biased``.
+    """
     parser = commands.add_parser("show", help="show one run", parents=[root_option()])
     parser.add_argument("id", help="the run id or a unique part of it")
     parser.set_defaults(handler=run)
 
 
 def run(args: argparse.Namespace) -> None:
-    """Print the description of the run, its traceback as a literal block."""
+    """Print the description of the run, its traceback as a literal block.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed arguments: ``id`` and ``root``.
+    """
     stored = find(args.id, args.root)
     description = describe(stored, children(stored.id, args.root))
     traceback = description.pop("traceback")

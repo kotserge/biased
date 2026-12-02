@@ -8,7 +8,13 @@ type Commands = argparse._SubParsersAction[argparse.ArgumentParser]  # pyright: 
 
 
 def root_option() -> argparse.ArgumentParser:
-    """A parent parser adding ``--root``."""
+    """A parent parser adding ``--root``.
+
+    Returns
+    -------
+    argparse.ArgumentParser
+        Pass in ``parents=`` of a command's parser.
+    """
     names = layout()
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument(

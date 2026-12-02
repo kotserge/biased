@@ -14,6 +14,16 @@ def as_terminal_shows(text: str) -> str:
 
     ANSI control sequences are dropped and each line keeps only what follows its last carriage
     return, the way progress bars redraw.
+
+    Parameters
+    ----------
+    text : str
+        Console output, possibly ending mid-line.
+
+    Returns
+    -------
+    str
+        The text without control sequences or overwritten line parts.
     """
     lines = []
     for line in ANSI_PATTERN.sub("", text).split("\n"):
@@ -23,7 +33,20 @@ def as_terminal_shows(text: str) -> str:
 
 
 def label_markers(text: str, segments: list[Segment]) -> str:
-    """``text`` with each process-start marker labelled by the segment nearest in start time."""
+    """``text`` with each process-start marker labelled by the segment nearest in start time.
+
+    Parameters
+    ----------
+    text : str
+        Log lines, each ending in a newline.
+    segments : list[Segment]
+        The run's segments; with none, ``text`` is returned unchanged.
+
+    Returns
+    -------
+    str
+        ``text`` with ``segment <n>`` appended to each marker line.
+    """
     if not segments:
         return text
     starts = [parse_iso(segment["started"]) for segment in segments]

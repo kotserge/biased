@@ -30,15 +30,33 @@ class LogsView(View):
         self._tail: Tail | None = None
 
     def compose(self) -> ComposeResult:
-        """The log."""
+        """The log.
+
+        Returns
+        -------
+        ComposeResult
+            The log widget.
+        """  # noqa: DOC402, DOC404
         yield LogView(max_lines=tui().logs.max_lines)
 
     def body(self) -> Widget:
-        """The log."""
+        """The log.
+
+        Returns
+        -------
+        Widget
+            The log widget.
+        """
         return self.query_one(LogView)
 
     def position(self) -> str:
-        """The visible line range of the log."""
+        """The visible line range of the log.
+
+        Returns
+        -------
+        str
+            As from :func:`~biased.tui.views.base.line_range`.
+        """
         return line_range(self.body())
 
     def reset(self) -> None:
@@ -46,13 +64,25 @@ class LogsView(View):
         self._tail = None
 
     def action_cycle(self, delta: int) -> None:
-        """Switch to the log of the next or previous rank or host."""
+        """Switch to the log of the next or previous rank or host.
+
+        Parameters
+        ----------
+        delta : int
+            Logs to move: 1 next, -1 previous; wraps around.
+        """
         self.choice += delta
         self.reset()
         self.post_message(self.Redraw())
 
     def draw(self, context: Context) -> None:
-        """Append what the log gained since the last draw."""
+        """Append what the log gained since the last draw.
+
+        Parameters
+        ----------
+        context : Context
+            What the app has read so far.
+        """
         log = self.query_one(LogView)
         run_id = context.highlighted
         if run_id is None:

@@ -30,7 +30,13 @@ def _settings() -> ProvenanceSettings:
 
 
 def process() -> Process:
-    """The current process: argv, host, pid, cwd, Python, scheduler job id and visible devices."""
+    """The current process: argv, host, pid, cwd, Python, scheduler job id and visible devices.
+
+    Returns
+    -------
+    Process
+        ``job_id`` is empty without a scheduler; ``devices`` holds only the variables set.
+    """
     settings = _settings()
     job_id = next((os.environ[n] for n in settings.job_id_variables if n in os.environ), "")
     return {
@@ -45,7 +51,13 @@ def process() -> Process:
 
 
 def packages() -> dict[str, str]:
-    """Name and version of every installed distribution, sorted by name."""
+    """Name and version of every installed distribution, sorted by name.
+
+    Returns
+    -------
+    dict[str, str]
+        Distribution name to version, sorted case-insensitively.
+    """
     versions = {dist.metadata["Name"]: dist.version for dist in importlib.metadata.distributions()}
     return dict(sorted(versions.items(), key=lambda item: item[0].lower()))
 
@@ -55,7 +67,18 @@ def _git(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 
 
 def git_root(cwd: Path) -> Path | None:
-    """The top of the git work tree holding ``cwd``, or ``None`` outside one (or without git)."""
+    """The top of the git work tree holding ``cwd``, or ``None`` outside one (or without git).
+
+    Parameters
+    ----------
+    cwd : Path
+        Any directory.
+
+    Returns
+    -------
+    Path | None
+        As git reports it, absolute.
+    """
     if shutil.which("git") is None:
         return None
     result = _git("rev-parse", "--show-toplevel", cwd=cwd)
@@ -63,7 +86,18 @@ def git_root(cwd: Path) -> Path | None:
 
 
 def git_state(root: Path) -> Git:
-    """``sha`` and ``branch`` of the work tree at ``root``; ``branch`` is empty when detached."""
+    """``sha`` and ``branch`` of the work tree at ``root``; ``branch`` is empty when detached.
+
+    Parameters
+    ----------
+    root : Path
+        The top of a git work tree.
+
+    Returns
+    -------
+    Git
+        ``sha`` is empty in a repository without commits.
+    """
     sha = _git("rev-parse", "HEAD", cwd=root).stdout.strip()
     branch = _git("branch", "--show-current", cwd=root).stdout.strip()
     return {"sha": sha, "branch": branch}
@@ -74,6 +108,16 @@ def source_patch(root: Path) -> str:
 
     Includes untracked files that ``.gitignore`` does not exclude; writes nothing into the
     repository.
+
+    Parameters
+    ----------
+    root : Path
+        The top of a git work tree.
+
+    Returns
+    -------
+    str
+        Empty for a clean work tree.
     """
     patch = _git("diff", "HEAD", "--binary", cwd=root).stdout
     untracked = _git("ls-files", "--others", "--exclude-standard", "-z", cwd=root).stdout
@@ -87,6 +131,19 @@ def lock_files(cwd: Path, stop: Path | None) -> list[Path]:
     """The nearest file of each ``[provenance]`` ``lock_files`` name, from ``cwd`` up to ``stop``.
 
     Without ``stop`` (outside git) only ``cwd`` is searched.
+
+    Parameters
+    ----------
+    cwd : Path
+        Where the search starts.
+    stop : Path | None
+        The last directory searched, usually the git root; it must be ``cwd`` or one of its
+        parents, else every parent is searched.
+
+    Returns
+    -------
+    list[Path]
+        At most one file per name, the one closest to ``cwd``.
     """
     found: dict[str, Path] = {}
     directories = [cwd, *cwd.parents] if stop is not None else [cwd]

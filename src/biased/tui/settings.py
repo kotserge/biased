@@ -63,5 +63,11 @@ class TuiSettings:
 
 
 def tui() -> TuiSettings:
-    """The ``[tui]`` settings."""
+    """The ``[tui]`` settings.
+
+    Returns
+    -------
+    TuiSettings
+        Read once per process.
+    """
     return section("tui", TuiSettings)

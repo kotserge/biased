@@ -34,7 +34,13 @@ class Capture:
         self._file = None
 
     def start(self, marker: str) -> None:
-        """Append ``marker``, then redirect descriptors 1 and 2 through pipes."""
+        """Append ``marker``, then redirect descriptors 1 and 2 through pipes.
+
+        Parameters
+        ----------
+        marker : str
+            Written to the log before any captured output; it should end in a newline.
+        """
         self._file = self.path.open("ab", buffering=0)
         self._file.write(marker.encode())
         _flush_python_streams()
@@ -53,7 +59,15 @@ class Capture:
             self._threads.append(thread)
 
     def _copy(self, source: int, terminal: int) -> None:
-        """Copy ``source`` to ``terminal`` and the log until every writer closed it."""
+        """Copy ``source`` to ``terminal`` and the log until every writer closed it.
+
+        Parameters
+        ----------
+        source : int
+            The read end of the pipe; closed on return.
+        terminal : int
+            The saved descriptor of the original stream.
+        """
         while chunk := os.read(source, CHUNK_BYTES):
             # The terminal may have gone away; the log still gets the output
             with contextlib.suppress(OSError):
@@ -77,7 +91,13 @@ class Capture:
         self._threads.clear()
 
     def append(self, text: str) -> None:
-        """Write ``text`` into the log only, not the terminal."""
+        """Write ``text`` into the log only, not the terminal.
+
+        Parameters
+        ----------
+        text : str
+            Written as UTF-8; only between :meth:`start` and :meth:`close`.
+        """
         with self._lock:
             assert self._file is not None
             self._file.write(text.encode())

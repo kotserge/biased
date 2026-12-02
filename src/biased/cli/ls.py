@@ -11,13 +11,25 @@ HEADER = ("ID", "KIND", "STATE", "AGE", "TAGS")
 
 
 def register(commands: Commands) -> None:
-    """Add the command."""
+    """Add the command.
+
+    Parameters
+    ----------
+    commands : Commands
+        The subparsers of ``biased``.
+    """
     parser = commands.add_parser("ls", help="list runs", parents=[root_option()])
     parser.set_defaults(handler=run)
 
 
 def run(args: argparse.Namespace) -> None:
-    """Print the runs as aligned columns, oldest first."""
+    """Print the runs as aligned columns, oldest first.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed arguments: ``root``.
+    """
     index = Index(root_dir(args.root))
     index.refresh()
     rows: list[tuple[str, ...]] = [HEADER]

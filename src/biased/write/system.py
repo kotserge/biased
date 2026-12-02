@@ -15,7 +15,13 @@ logger = logging.getLogger(__name__)
 
 
 def _nvml() -> Any | None:
-    """The initialised ``pynvml`` module, or ``None`` without NVML or an NVIDIA driver."""
+    """The initialised ``pynvml`` module, or ``None`` without NVML or an NVIDIA driver.
+
+    Returns
+    -------
+    Any | None
+        ``pynvml`` after ``nvmlInit``.
+    """
     try:
         import pynvml  # pyright: ignore[reportMissingImports]
 
@@ -38,7 +44,18 @@ def _gpu_values(nvml: Any) -> dict[str, float]:
 
 
 def sample(nvml: Any | None) -> dict[str, float]:
-    """One sample of the host: percentages and gigabytes, keyed by quantity."""
+    """One sample of the host: percentages and gigabytes, keyed by quantity.
+
+    Parameters
+    ----------
+    nvml : Any | None
+        The initialised ``pynvml`` module; ``None`` samples no GPUs.
+
+    Returns
+    -------
+    dict[str, float]
+        ``cpu.percent``, ``memory.percent`` and ``memory.gb``, then ``gpu<i>.*`` per GPU.
+    """
     memory = psutil.virtual_memory()
     values = {
         "cpu.percent": psutil.cpu_percent(interval=None),

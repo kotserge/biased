@@ -18,13 +18,28 @@ def resume_point(
 ) -> FileRecord | None:
     """The file of ``kind`` to resume ``run_id`` from: ``path``, else the latest.
 
-    ``None`` without an id, for a run not created yet, or for a run without such files.
+    Parameters
+    ----------
+    root : Path
+        The directory of run directories.
+    run_id : str | None
+        The run to resume; ``None`` for a new run without an id yet.
+    path : str | None
+        The file to resume from, relative to the run directory as in ``files.jsonl``; ``None``
+        means the latest file of ``kind``.
+    kind : str
+        The kind the file was stored under.
+
+    Returns
+    -------
+    FileRecord | None
+        ``None`` without an id, for a run not created yet, or for a run without such files.
 
     Raises
     ------
     LookupError
         When ``path`` is given but is not a visible file of the run.
-    """
+    """  # noqa: DOC502
     if run_id is None:
         return None
     directory = root / run_id
@@ -37,6 +52,21 @@ def resolve_parents(
     root: Path, parents: Sequence[str | Parent], *, kind: str = CHECKPOINT
 ) -> list[Parent]:
     """Each parent with the file it hands on: the named one, else its latest of ``kind``.
+
+    Parameters
+    ----------
+    root : Path
+        The directory of run directories.
+    parents : Sequence[str | Parent]
+        Parent ids, or :class:`~biased.core.schema.Parent` naming the file, relative to the
+        parent's run directory.
+    kind : str
+        The kind the files were stored under.
+
+    Returns
+    -------
+    list[Parent]
+        The parents in order, each with its ``file`` set.
 
     Raises
     ------

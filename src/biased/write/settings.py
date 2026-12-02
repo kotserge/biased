@@ -15,5 +15,11 @@ class WriterSettings:
 
 
 def writer() -> WriterSettings:
-    """The ``[writer]`` settings."""
+    """The ``[writer]`` settings.
+
+    Returns
+    -------
+    WriterSettings
+        Built once per process; see :func:`~biased.core.settings.reload`.
+    """
     return section("writer", WriterSettings)

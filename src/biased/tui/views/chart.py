@@ -22,35 +22,95 @@ class ChartView(View):
     source: ClassVar[str]
 
     def compose(self) -> ComposeResult:
-        """A filter, the placeholder and the grid."""
+        """A filter, the placeholder and the grid.
+
+        Returns
+        -------
+        ComposeResult
+            The filter field, the placeholder, then the chart grid.
+        """  # noqa: DOC402, DOC404
         rows, cols = tui().grids[self.key]
         yield Input(placeholder=f"filter {self.noun}", classes="filter")
         yield Placeholder()
         yield ChartGrid(rows, cols)
 
     def body(self) -> Widget:
-        """The first chart shown, else the placeholder saying why none is."""
+        """The first chart shown, else the placeholder saying why none is.
+
+        Returns
+        -------
+        Widget
+            A chart or the placeholder.
+        """
         assert self.grid is not None
         shown = [chart for chart in self.grid.charts if not chart.has_class("-empty")]
         return shown[0] if shown else self.query_one(Placeholder)
 
     def names(self, context: Context) -> list[str]:
-        """The name of every chart, in order."""
+        """The name of every chart, in order.
+
+        Parameters
+        ----------
+        context : Context
+            What the app has read so far.
+
+        Returns
+        -------
+        list[str]
+            Unique names, before the filter.
+
+        Raises
+        ------
+        NotImplementedError
+            In a view that does not override it.
+        """
         raise NotImplementedError
 
     def plot(self, chart: Chart, name: str, context: Context) -> None:
-        """Plot ``name`` into ``chart``."""
+        """Plot ``name`` into ``chart``.
+
+        Parameters
+        ----------
+        chart : Chart
+            Cleared, with its title set.
+        name : str
+            One of :meth:`names`.
+        context : Context
+            What the app has read so far.
+
+        Raises
+        ------
+        NotImplementedError
+            In a view that does not override it.
+        """
         raise NotImplementedError
 
     def draw(self, context: Context) -> None:
-        """Chart the names the filter keeps."""
+        """Chart the names the filter keeps.
+
+        Parameters
+        ----------
+        context : Context
+            What the app has read so far.
+        """
         kept = self._filtered(self.names(context))
         assert self.grid is not None
         self.grid.show(kept, lambda chart, name: self.plot(chart, name, context))
         self.info = self.grid.info + self.info
 
     def _filtered(self, names: list[str]) -> list[str]:
-        """The ``names`` the filter keeps; says in the placeholder why none are, if so."""
+        """The ``names`` the filter keeps; says in the placeholder why none are, if so.
+
+        Parameters
+        ----------
+        names : list[str]
+            Every name; the filter matches a part of a name, case ignored.
+
+        Returns
+        -------
+        list[str]
+            The kept names, in order.
+        """
         field = self.query_one(Input)
         text = field.value
         kept = [name for name in names if text.lower() in name.lower()]

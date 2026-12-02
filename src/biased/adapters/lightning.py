@@ -30,7 +30,13 @@ from biased.write.run import Run
 
 
 def _ranks() -> tuple[int, int]:
-    """Global rank as Lightning reads it from the launcher's environment, and the local rank."""
+    """Global rank as Lightning reads it from the launcher's environment, and the local rank.
+
+    Returns
+    -------
+    tuple[int, int]
+        The global rank, then the rank on this host.
+    """
     if SLURMEnvironment.detect():
         local_rank = SLURMEnvironment().local_rank()
     else:
@@ -43,6 +49,11 @@ class Logger(LightningLogger):
     """Lightning's logger interface over a :class:`~biased.write.run.Run`.
 
     Hyperparameters are not logged: the run records its config per segment.
+
+    Parameters
+    ----------
+    run : Run
+        The open run the metrics go to.
     """
 
     def __init__(self, run: Run) -> None:
@@ -65,11 +76,30 @@ class Logger(LightningLogger):
         return None
 
     def log_metrics(self, metrics: Mapping[str, float], step: int | None = None) -> None:
-        """Log at ``step + 1``, the optimizer steps completed when the values were computed."""
+        """Log at ``step + 1``, the optimizer steps completed when the values were computed.
+
+        Parameters
+        ----------
+        metrics : Mapping[str, float]
+            Metric name to value.
+        step : int | None
+            Lightning's step, one below the completed optimizer steps; ``None`` logs at the
+            run's last step.
+        """
         self.run.log(metrics, step=self.run.step if step is None else step + 1)
 
     def log_hyperparams(self, params: Any, *args: Any, **kwargs: Any) -> None:
-        """Ignored; the config is recorded when the segment opens."""
+        """Ignored; the config is recorded when the segment opens.
+
+        Parameters
+        ----------
+        params : Any
+            The hyperparameters.
+        *args : Any
+            Further positional arguments of Lightning's interface.
+        **kwargs : Any
+            Further keyword arguments of Lightning's interface.
+        """
 
 
 class Checkpoint(LightningCheckpoint):
@@ -83,6 +113,11 @@ class Checkpoint(LightningCheckpoint):
         The run the checkpoints belong to.
     every : int
         Optimizer steps between checkpoints; positive.
+
+    Raises
+    ------
+    ValueError
+        When ``every`` is not positive.
     """
 
     def __init__(self, run: Run, every: int) -> None:
@@ -105,12 +140,34 @@ class Checkpoint(LightningCheckpoint):
     def on_train_batch_end(
         self, trainer: Trainer, pl_module: LightningModule, outputs: Any, batch: Any, batch_idx: int
     ) -> None:
-        """Store at every multiple of ``every``."""
+        """Store at every multiple of ``every``.
+
+        Parameters
+        ----------
+        trainer : Trainer
+            The trainer; its ``global_step`` counts completed optimizer steps.
+        pl_module : LightningModule
+            The module trained; unused.
+        outputs : Any
+            The training step's output; unused.
+        batch : Any
+            The batch; unused.
+        batch_idx : int
+            The batch's index in the epoch; unused.
+        """
         if trainer.global_step % self.every == 0:
             self._save(trainer)
 
     def on_train_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        """Store the final weights unless just stored."""
+        """Store the final weights unless just stored.
+
+        Parameters
+        ----------
+        trainer : Trainer
+            The trainer; its ``global_step`` counts completed optimizer steps.
+        pl_module : LightningModule
+            The module trained; unused.
+        """
         self._save(trainer)
 
 
@@ -136,7 +193,18 @@ class Session:
     parent_checkpoints: dict[str, Path] = field(default_factory=dict)
 
     def checkpoint(self, every: int) -> Checkpoint:
-        """A callback storing a checkpoint every ``every`` optimizer steps."""
+        """A callback storing a checkpoint every ``every`` optimizer steps.
+
+        Parameters
+        ----------
+        every : int
+            Optimizer steps between checkpoints; positive.
+
+        Returns
+        -------
+        Checkpoint
+            Pass to the ``Trainer``'s ``callbacks``.
+        """
         return Checkpoint(self.run, every)
 
 
@@ -156,20 +224,35 @@ def start(
 
     Parameters
     ----------
-    root, run_id, kind, config, tags, directions
-        As for :class:`~biased.write.run.Run`, ``run_id`` from the environment included.
+    root : str | os.PathLike[str] | None
+        As for :class:`~biased.write.run.Run`.
+    run_id : str | None
+        As for :class:`~biased.write.run.Run`, the run id variable included.
+    kind : str
+        As for :class:`~biased.write.run.Run`.
+    config : Mapping[str, Any] | None
+        As for :class:`~biased.write.run.Run`.
     parents : Sequence[str | Parent]
         Parent run ids, or :class:`~biased.core.schema.Parent` to name the file to load; a bare
         id loads the parent's latest checkpoint.
     resume_from : str | None
         On resume, the checkpoint to load (its path in the run, as in ``files.jsonl``); by
         default the latest.
+    tags : Sequence[str]
+        As for :class:`~biased.write.run.Run`.
+    directions : Mapping[str, str] | None
+        As for :class:`~biased.write.run.Run`.
+
+    Yields
+    ------
+    Session
+        The open run; it closes when the ``with`` block ends.
 
     Raises
     ------
     LookupError
         When a named checkpoint does not exist, or a parent has no checkpoint.
-    """
+    """  # noqa: DOC502
     rank, local_rank = _ranks()
     root_path = root_dir(root)
     run_id = run_id or os.environ.get(layout().run_id_env)

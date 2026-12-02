@@ -94,23 +94,62 @@ class View(Vertical):
         return grids.first() if grids else None
 
     def body(self) -> Widget:
-        """The widget focused when the view gets focus."""
+        """The widget focused when the view gets focus.
+
+        Returns
+        -------
+        Widget
+            A child of the view.
+
+        Raises
+        ------
+        NotImplementedError
+            In a view that does not override it.
+        """
         raise NotImplementedError
 
     def draw(self, context: Context) -> None:
-        """Draw from ``context``; may be called on every poll."""
+        """Draw from ``context``; may be called on every poll.
+
+        Parameters
+        ----------
+        context : Context
+            What the app has read so far.
+
+        Raises
+        ------
+        NotImplementedError
+            In a view that does not override it.
+        """
         raise NotImplementedError
 
     def reset(self) -> None:
         """Forget what was drawn for the previous highlighted run."""
 
     def position(self) -> str:
-        """Where the view is scrolled to, if it scrolls; else empty."""
+        """Where the view is scrolled to, if it scrolls; else empty.
+
+        Returns
+        -------
+        str
+            Shown in the header, as from :func:`line_range`.
+        """
         return ""
 
 
 def line_range(widget: Widget) -> str:
-    """``first-last of total`` lines of ``widget`` in view, or empty if all of them are."""
+    """``first-last of total`` lines of ``widget`` in view, or empty if all of them are.
+
+    Parameters
+    ----------
+    widget : Widget
+        A scrolled widget; before layout it counts as showing everything.
+
+    Returns
+    -------
+    str
+        One-based line numbers, as ``3-12 of 40``.
+    """
     total, height = widget.virtual_size.height, widget.size.height
     # A pane not laid out yet has no height
     if height == 0 or total <= height:

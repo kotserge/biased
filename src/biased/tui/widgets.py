@@ -41,18 +41,53 @@ SCROLL_BINDINGS: list[BindingType] = [
 
 
 def run_colour(position: int) -> str:
-    """The Rich colour name of the run at ``position`` in the run list; neighbours differ."""
+    """The Rich colour name of the run at ``position`` in the run list; neighbours differ.
+
+    Parameters
+    ----------
+    position : int
+        The run's place in the run list; any non-negative int.
+
+    Returns
+    -------
+    str
+        A ``[tui]`` ``palette`` name, cycling through the palette.
+    """
     palette = tui().palette
     return palette[position % len(palette)]
 
 
 def plotext_colour(colour: str) -> str:
-    """The plotext name of a ``palette`` colour (plotext writes ``bright_x`` as ``x+``)."""
+    """The plotext name of a ``palette`` colour (plotext writes ``bright_x`` as ``x+``).
+
+    Parameters
+    ----------
+    colour : str
+        A Rich colour name.
+
+    Returns
+    -------
+    str
+        The plotext colour name.
+    """
     return colour.removeprefix("bright_") + "+" if colour.startswith("bright_") else colour
 
 
 def thin(xs: list[float], ys: list[float]) -> tuple[list[float], list[float]]:
-    """At most ``[tui]`` ``max_points`` evenly spaced points of a series."""
+    """At most ``[tui]`` ``max_points`` evenly spaced points of a series.
+
+    Parameters
+    ----------
+    xs : list[float]
+        The x values.
+    ys : list[float]
+        The y values; as many as ``xs``.
+
+    Returns
+    -------
+    tuple[list[float], list[float]]
+        The kept x and y values, every n-th point from the first.
+    """
     stride = math.ceil(len(xs) / tui().max_points) if xs else 1
     return xs[::stride], ys[::stride]
 
@@ -62,8 +97,19 @@ def help_rows(
 ) -> list[tuple[str, str]]:
     """``(keys, description)`` per distinct description, its keys joined by ``/`` in order.
 
-    ``keymap`` maps binding ids to comma-separated keys that replace the bindings' own;
-    ``display`` shows a key as typed (``App.get_key_display``).
+    Parameters
+    ----------
+    bindings : Iterable[BindingType]
+        :class:`~textual.binding.Binding` objects; their keys may be comma-separated.
+    keymap : Mapping[str, str]
+        Binding id to comma-separated keys that replace the binding's own.
+    display : Callable[[Binding], str]
+        A key as typed (``App.get_key_display``).
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        ``(keys, description)`` in order of first appearance.
     """
     rows: dict[str, list[str]] = {}
     for binding in bindings:
@@ -78,7 +124,18 @@ def help_rows(
 
 
 def own_bindings(widgets: Iterable[object]) -> list[BindingType]:
-    """The bindings the classes of ``widgets`` declare in this package, each class once."""
+    """The bindings the classes of ``widgets`` declare in this package, each class once.
+
+    Parameters
+    ----------
+    widgets : Iterable[object]
+        The widgets; their base classes count too.
+
+    Returns
+    -------
+    list[BindingType]
+        The ``BINDINGS`` each class defines itself, classes in order of first appearance.
+    """
     classes = dict.fromkeys(
         base
         for widget in widgets
@@ -92,7 +149,20 @@ class Cells(Protocol):
     """A builder of run list rows."""
 
     def __call__(self, run_id: str, *, on_cursor: bool) -> list[Text]:
-        """The cells of ``run_id``, styled for the cursor row or not."""
+        """The cells of ``run_id``, styled for the cursor row or not.
+
+        Parameters
+        ----------
+        run_id : str
+            A run of the index.
+        on_cursor : bool
+            Whether the row is under the cursor.
+
+        Returns
+        -------
+        list[Text]
+            One cell per column.
+        """
         ...
 
 
@@ -122,14 +192,28 @@ class RunsTable(DataTable[Text]):
     def watch_cursor_coordinate(
         self, old_coordinate: Coordinate, new_coordinate: Coordinate
     ) -> None:
-        """Restyle the rows the cursor leaves and enters before they are redrawn."""
+        """Restyle the rows the cursor leaves and enters before they are redrawn.
+
+        Parameters
+        ----------
+        old_coordinate : Coordinate
+            The cell the cursor leaves.
+        new_coordinate : Coordinate
+            The cell the cursor enters.
+        """
         if old_coordinate.row != new_coordinate.row:
             self.restyle(old_coordinate.row)
             self.restyle(new_coordinate.row)
         super().watch_cursor_coordinate(old_coordinate, new_coordinate)
 
     def restyle(self, row: int) -> None:
-        """Rebuild the cells of ``row``, if it exists, for whether the cursor is on it."""
+        """Rebuild the cells of ``row``, if it exists, for whether the cursor is on it.
+
+        Parameters
+        ----------
+        row : int
+            The row index; out of range does nothing.
+        """
         if self.cells is None or not 0 <= row < self.row_count:
             return
         key = self.ordered_rows[row].key
@@ -160,7 +244,13 @@ class Chart(Vertical):
     can_focus = True
 
     def compose(self) -> ComposeResult:
-        """The title and the plot."""
+        """The title and the plot.
+
+        Returns
+        -------
+        ComposeResult
+            A label, then the plot.
+        """  # noqa: DOC402, DOC404
         yield Label()
         plot = PlotextPlot()
         # Plotext's "clear" theme draws on the terminal's own background
@@ -173,7 +263,13 @@ class Chart(Vertical):
         return self.query_one(PlotextPlot)
 
     def set_title(self, title: str) -> None:
-        """Show ``title`` above the plot."""
+        """Show ``title`` above the plot.
+
+        Parameters
+        ----------
+        title : str
+            The text; empty for an empty slot.
+        """
         self.query_one(Label).update(Text(title))
 
 
@@ -185,8 +281,10 @@ class ChartGrid(Grid):
 
     Parameters
     ----------
-    rows, cols : int
-        The initial grid size.
+    rows : int
+        The initial number of chart rows.
+    cols : int
+        The initial number of chart columns.
     """
 
     DEFAULT_CSS = """
@@ -213,7 +311,13 @@ class ChartGrid(Grid):
         self._draw: Draw | None = None
 
     def compose(self) -> ComposeResult:
-        """The charts of one page."""
+        """The charts of one page.
+
+        Returns
+        -------
+        ComposeResult
+            ``rows * cols`` charts.
+        """  # noqa: DOC402, DOC404
         yield from self._new_charts()
 
     def on_mount(self) -> None:
@@ -233,7 +337,15 @@ class ChartGrid(Grid):
         return list(self.query_children(Chart).results(Chart))
 
     async def resize(self, rows: int, cols: int) -> None:
-        """Change the grid by ``rows`` and ``cols``, each kept within 1..``[tui]`` ``max_grid``."""
+        """Change the grid by ``rows`` and ``cols``, each kept within 1..``[tui]`` ``max_grid``.
+
+        Parameters
+        ----------
+        rows : int
+            Rows to add; negative removes.
+        cols : int
+            Columns to add; negative removes.
+        """
         limit = tui().max_grid
         self.rows = min(max(self.rows + rows, 1), limit)
         self.cols = min(max(self.cols + cols, 1), limit)
@@ -244,7 +356,15 @@ class ChartGrid(Grid):
         self._render_page()
 
     def show(self, names: list[str], draw: Draw) -> None:
-        """Chart ``names`` with ``draw``, one page at a time."""
+        """Chart ``names`` with ``draw``, one page at a time.
+
+        Parameters
+        ----------
+        names : list[str]
+            One chart per name, in reading order.
+        draw : Draw
+            Plots a name into its chart.
+        """
         self._names, self._draw = names, draw
         self._render_page()
 
@@ -270,7 +390,15 @@ class ChartGrid(Grid):
             self.info += f"  p.{self.page + 1}/{pages}"
 
     def action_move(self, rows: int, cols: int) -> None:
-        """Focus the neighbouring chart, unless that slot shows no metric."""
+        """Focus the neighbouring chart, unless that slot shows no metric.
+
+        Parameters
+        ----------
+        rows : int
+            Rows to move; negative moves up.
+        cols : int
+            Columns to move; negative moves left.
+        """
         charts = self.charts
         focused = self.screen.focused
         index = charts.index(focused) if isinstance(focused, Chart) and focused in charts else 0
@@ -281,7 +409,13 @@ class ChartGrid(Grid):
             target.focus()
 
     def action_page(self, delta: int) -> None:
-        """Show the next or previous page."""
+        """Show the next or previous page.
+
+        Parameters
+        ----------
+        delta : int
+            Pages to move: 1 next, -1 previous.
+        """
         self.page = max(self.page + delta, 0)
         self._render_page()
         self.post_message(self.Paged())
@@ -334,7 +468,13 @@ class HelpScreen(ModalScreen[None]):
         self.sections = sections
 
     def compose(self) -> ComposeResult:
-        """The key table."""
+        """The key table.
+
+        Returns
+        -------
+        ComposeResult
+            A scroll pane holding the table.
+        """  # noqa: DOC402, DOC404
         width = max(len(keys) for _, rows in self.sections for keys, _ in rows) + 2
         text = Text()
         for title, rows in self.sections:

@@ -39,7 +39,18 @@ GAP = 1
 
 
 def terminal_theme(environ: Mapping[str, str]) -> str:
-    """The ansi theme matching the background ``$COLORFGBG`` reports; dark if it is unset."""
+    """The ansi theme matching the background ``$COLORFGBG`` reports; dark if it is unset.
+
+    Parameters
+    ----------
+    environ : Mapping[str, str]
+        The environment, usually ``os.environ``.
+
+    Returns
+    -------
+    str
+        ``ansi-light`` or ``ansi-dark``.
+    """
     background = environ.get("COLORFGBG", "").rpartition(";")[2]
     return "ansi-light" if background in tui().light_backgrounds else "ansi-dark"
 
@@ -99,7 +110,13 @@ class Explorer(App[None]):
     # __ Layout _______
 
     def compose(self) -> ComposeResult:
-        """The run list, the main pane and the status bar."""
+        """The run list, the main pane and the status bar.
+
+        Returns
+        -------
+        ComposeResult
+            The panes, then the status bar.
+        """  # noqa: DOC402, DOC404
         with Horizontal():
             with Vertical(id="runs-pane"):
                 yield Static(id="runs-header", classes="header")
@@ -143,7 +160,13 @@ class Explorer(App[None]):
         self.set_interval(self.settings.poll_interval, self.poll)
 
     def on_resize(self, event: Resize) -> None:
-        """Hide the run list on narrow terminals."""
+        """Hide the run list on narrow terminals.
+
+        Parameters
+        ----------
+        event : Resize
+            The resize; the new size is read from the app.
+        """
         self._apply_layout()
 
     def _apply_layout(self) -> None:
@@ -188,7 +211,20 @@ class Explorer(App[None]):
         return run_colour(self.index.position(run_id))
 
     def _cells(self, run_id: str, *, on_cursor: bool) -> list[Text]:
-        """The run list cells of ``run_id``; on the cursor row the text is not dimmed."""
+        """The run list cells of ``run_id``; on the cursor row the text is not dimmed.
+
+        Parameters
+        ----------
+        run_id : str
+            A run of the index.
+        on_cursor : bool
+            Whether the row is under the cursor.
+
+        Returns
+        -------
+        list[Text]
+            The mark, id, kind, state and age cells.
+        """
         entry = self.index.entries[run_id]
         state = entry.state()
         pad = " " * GAP
@@ -214,7 +250,13 @@ class Explorer(App[None]):
             table.restyle(table.get_row_index(run_id))
 
     def on_data_table_row_highlighted(self, event: RunsTable.RowHighlighted) -> None:
-        """Show the highlighted run."""
+        """Show the highlighted run.
+
+        Parameters
+        ----------
+        event : RunsTable.RowHighlighted
+            Its row key is the run id.
+        """
         run_id = event.row_key.value
         if run_id == self.highlighted:
             return
@@ -226,14 +268,26 @@ class Explorer(App[None]):
     # __ Filters _______
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        """Apply a filter as it is typed."""
+        """Apply a filter as it is typed.
+
+        Parameters
+        ----------
+        event : Input.Changed
+            The run filter or a view's filter.
+        """
         if event.input.id == "runs-filter":
             self._fill_table()
         else:
             self.redraw()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Enter applies the filter and returns to its pane."""
+        """Enter applies the filter and returns to its pane.
+
+        Parameters
+        ----------
+        event : Input.Submitted
+            The submitted filter.
+        """
         self._leave_filter(event.input)
 
     def _leave_filter(self, field: Input) -> None:
@@ -257,7 +311,13 @@ class Explorer(App[None]):
         self.push_screen(HelpScreen(sections))
 
     def action_cycle_view(self, delta: int) -> None:
-        """Show the next or previous view, keeping the focus where it was."""
+        """Show the next or previous view, keeping the focus where it was.
+
+        Parameters
+        ----------
+        delta : int
+            Views to move: 1 next, -1 previous; wraps around.
+        """
         in_main = not self._in_runs()
         names = [view.key for view in VIEWS]
         switcher = self.query_one(ContentSwitcher)
@@ -324,7 +384,15 @@ class Explorer(App[None]):
         self.redraw()
 
     async def action_resize(self, rows: int, cols: int) -> None:
-        """Change the grid of the view, if it has one."""
+        """Change the grid of the view, if it has one.
+
+        Parameters
+        ----------
+        rows : int
+            Rows to add; negative removes.
+        cols : int
+            Columns to add; negative removes.
+        """
         grid = self.view.grid
         if grid is None:
             return
@@ -336,11 +404,23 @@ class Explorer(App[None]):
             self.action_focus_main()
 
     def on_view_redraw(self, event: View.Redraw) -> None:
-        """Redraw the view that asked for it."""
+        """Redraw the view that asked for it.
+
+        Parameters
+        ----------
+        event : View.Redraw
+            Sent by the shown view.
+        """
         self.redraw()
 
     def on_chart_grid_paged(self, event: ChartGrid.Paged) -> None:
-        """Show the new page's range in the header."""
+        """Show the new page's range in the header.
+
+        Parameters
+        ----------
+        event : ChartGrid.Paged
+            Sent by the grid of the shown view.
+        """
         grid = self.view.grid
         self.view.info = grid.info if grid else ""
         self._update_header()
@@ -348,7 +428,13 @@ class Explorer(App[None]):
     # __ Data _______
 
     def _shown(self) -> list[str]:
-        """The runs overlaid in the charts: the selection, else the highlighted run."""
+        """The runs overlaid in the charts: the selection, else the highlighted run.
+
+        Returns
+        -------
+        list[str]
+            Run ids in selection order; empty without runs.
+        """
         if self.selected:
             return list(self.selected)
         return [self.highlighted] if self.highlighted else []

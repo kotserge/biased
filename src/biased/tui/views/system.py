@@ -13,7 +13,18 @@ class SystemView(ChartView):
     source = "the highlighted run"
 
     def names(self, context: Context) -> list[str]:
-        """``<host> <quantity>`` of every sampled quantity."""
+        """``<host> <quantity>`` of every sampled quantity.
+
+        Parameters
+        ----------
+        context : Context
+            What the app has read so far.
+
+        Returns
+        -------
+        list[str]
+            Per host, its quantities in order of first appearance; empty without a run.
+        """
         run_id = context.highlighted
         system = context.load(run_id).system if run_id else {}
         return [
@@ -23,7 +34,17 @@ class SystemView(ChartView):
         ]
 
     def plot(self, chart: Chart, name: str, context: Context) -> None:
-        """The samples of one host and quantity."""
+        """The samples of one host and quantity.
+
+        Parameters
+        ----------
+        chart : Chart
+            Cleared, with its title set.
+        name : str
+            One of :meth:`names`.
+        context : Context
+            What the app has read so far.
+        """
         assert context.highlighted is not None
         # Host names hold no spaces; quantities are psutil and NVML keys
         host, quantity = name.split(" ", 1)

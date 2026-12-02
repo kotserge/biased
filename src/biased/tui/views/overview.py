@@ -19,7 +19,20 @@ ELLIPSIS = "..."
 
 
 def shorten(key: str, width: int) -> str:
-    """``key`` cut to ``width`` characters by dropping its middle, keeping both ends."""
+    """``key`` cut to ``width`` characters by dropping its middle, keeping both ends.
+
+    Parameters
+    ----------
+    key : str
+        The text to cut.
+    width : int
+        The most characters kept; must exceed the ellipsis length when ``key`` is longer.
+
+    Returns
+    -------
+    str
+        ``key`` itself when it fits.
+    """
     if len(key) <= width:
         return key
     tail = (width - len(ELLIPSIS)) // 2
@@ -31,6 +44,18 @@ def section(title: str, values: Mapping[str, Any]) -> list[RenderableType]:
     """A section header and its key-value grid; long values wrap within their column.
 
     Key columns fit the longest key, up to ``[tui.overview]`` ``max_key_width``.
+
+    Parameters
+    ----------
+    title : str
+        The section header.
+    values : Mapping[str, Any]
+        Key to value; list values are shown comma-separated.
+
+    Returns
+    -------
+    list[RenderableType]
+        The header, the grid and a blank line.
     """
     header = Text(title, style="bold")
     header.append(f" [{len(values)} items]", style="dim")
@@ -50,20 +75,44 @@ class OverviewView(View):
     title = "Overview"
 
     def compose(self) -> ComposeResult:
-        """The overview text, scrolled."""
+        """The overview text, scrolled.
+
+        Returns
+        -------
+        ComposeResult
+            A scroll pane holding the text.
+        """  # noqa: DOC402, DOC404
         with ScrollPane():
             yield Static(id="overview-text")
 
     def body(self) -> Widget:
-        """The scroll pane."""
+        """The scroll pane.
+
+        Returns
+        -------
+        Widget
+            The scroll pane of the text.
+        """
         return self.query_one(ScrollPane)
 
     def position(self) -> str:
-        """The visible line range of the overview."""
+        """The visible line range of the overview.
+
+        Returns
+        -------
+        str
+            As from :func:`~biased.tui.views.base.line_range`.
+        """
         return line_range(self.body())
 
     def draw(self, context: Context) -> None:
-        """Describe the highlighted run in key-value sections."""
+        """Describe the highlighted run in key-value sections.
+
+        Parameters
+        ----------
+        context : Context
+            What the app has read so far.
+        """
         widget = self.query_one("#overview-text", Static)
         if context.highlighted is None:
             widget.update("no run")
