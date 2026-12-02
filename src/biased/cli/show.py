@@ -1,0 +1,26 @@
+"""``biased show``: one run as YAML."""
+
+import argparse
+
+import yaml
+
+from biased.cli.common import Commands, root_option
+from biased.read.stored import children, describe, find
+
+
+def register(commands: Commands) -> None:
+    """Add the command."""
+    parser = commands.add_parser("show", help="show one run", parents=[root_option()])
+    parser.add_argument("id", help="the run id or a unique part of it")
+    parser.set_defaults(handler=run)
+
+
+def run(args: argparse.Namespace) -> None:
+    """Print the description of the run, its traceback as a literal block."""
+    stored = find(args.id, args.root)
+    description = describe(stored, children(stored.id, args.root))
+    traceback = description.pop("traceback")
+    print(yaml.safe_dump(description, sort_keys=False), end="")
+    if traceback:
+        print("traceback: |")
+        print("  " + traceback.rstrip().replace("\n", "\n  "))
