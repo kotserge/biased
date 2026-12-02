@@ -1,4 +1,4 @@
-"""The ``biased`` command: ``id``, ``ls`` and ``show``."""
+"""The ``biased`` command: ``id``, ``ls``, ``show`` and ``tui``."""
 
 import argparse
 from collections.abc import Sequence
@@ -33,6 +33,12 @@ def _show(args: argparse.Namespace) -> None:
         print("  " + traceback.rstrip().replace("\n", "\n  "))
 
 
+def _tui(args: argparse.Namespace) -> None:
+    from biased.tui import main as tui_main
+
+    tui_main(fmt.root_dir(args.root))
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """The console entry."""
     parser = argparse.ArgumentParser(prog="biased", description=__doc__)
@@ -50,6 +56,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     show.add_argument("id", help="the run id or a unique part of it")
     show.add_argument("--root", help=root_help)
     show.set_defaults(handler=_show)
+    tui = commands.add_parser("tui", help="browse runs in the terminal (needs biased[tui])")
+    tui.add_argument("--root", help=root_help)
+    tui.set_defaults(handler=_tui)
 
     args = parser.parse_args(argv)
     args.handler(args)
