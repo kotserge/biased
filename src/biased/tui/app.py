@@ -17,8 +17,8 @@ from textual.events import Resize
 from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Input, Static
 
-from biased import format as fmt
-from biased.format import State
+from biased.core.clock import age
+from biased.core.rules import State
 from biased.tui.data import STEP, Index, Streams
 from biased.tui.views import VIEWS, Context, LogsView, View
 from biased.tui.widgets import (
@@ -218,7 +218,7 @@ class Explorer(App[None]):
             Text(pad + run_id[-SHORT_ID:] + pad),
             Text(pad + entry.meta["kind"] + pad),
             Text(pad + str(state) + pad, style=STATE_STYLES[state]),
-            Text(pad + fmt.age(entry.meta["created"]) + pad, style="dim"),
+            Text(pad + age(entry.meta["created"]) + pad, style="dim"),
         ]
         if on_cursor:
             # Dim text is hard to read on the cursor bar

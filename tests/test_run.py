@@ -11,8 +11,9 @@ import pytest
 import yaml
 
 import biased
-from biased import format as fmt
 from biased.cli import main as cli_main
+from biased.core.ids import host_name
+from biased.core.rules import HEARTBEAT_TIMEOUT, resolve_state
 
 TOY = Path(__file__).with_name("toy.py")
 # Seconds to wait for a toy run to reach a state
@@ -55,7 +56,7 @@ def test_finished_run_is_plain_files(tmp_path: Path) -> None:
     assert [f["step"] for f in run.files("checkpoint")] == [5, 10]
     assert (directory / run.files()[0]["path"]).read_text() == "weights at 5\n"
     assert "segment 0 from step 0" in run.logs()[0].read_text()
-    assert len(run.system()[fmt.host_name()]) >= 2
+    assert len(run.system()[host_name()]) >= 2
 
 
 def test_exception_is_failed_with_traceback(tmp_path: Path) -> None:
@@ -88,9 +89,9 @@ def test_sigkill_is_dead_after_the_heartbeat_timeout(tmp_path: Path) -> None:
     process.wait(WAIT)
 
     status = biased.load(run_id, tmp_path).status
-    assert fmt.resolve_state(status) is biased.State.RUNNING
-    later = status["heartbeat"] + fmt.HEARTBEAT_TIMEOUT + 1
-    assert fmt.resolve_state(status, now=later) is biased.State.DEAD
+    assert resolve_state(status) is biased.State.RUNNING
+    later = status["heartbeat"] + HEARTBEAT_TIMEOUT + 1
+    assert resolve_state(status, now=later) is biased.State.DEAD
 
 
 def test_resume_hides_records_after_the_checkpoint(tmp_path: Path) -> None:

@@ -12,7 +12,10 @@ from test_run import WAIT, _toy, _wait_for_line
 from textual.widgets import Static
 
 import biased
-from biased import format as fmt
+from biased.core import rules
+from biased.core.clock import now_iso
+from biased.core.ids import new_id
+from biased.core.layout import FORMAT, RUN_JSON, STATUS_JSON, SUMMARY_JSON
 from biased.tui.app import SELECTED, Explorer, terminal_theme
 from biased.tui.data import Index, as_terminal_shows
 from biased.tui.views import MetricsView, OverviewView, SystemView, _section, shorten
@@ -190,7 +193,7 @@ async def test_live_run_updates_and_dies(tmp_path: Path, monkeypatch: pytest.Mon
         _wait_for_line(process, "hanging")
         process.kill()
         process.wait(WAIT)
-        monkeypatch.setattr(fmt, "HEARTBEAT_TIMEOUT", 0.5)
+        monkeypatch.setattr(rules, "HEARTBEAT_TIMEOUT", 0.5)
         time.sleep(1.0)
         app.poll()
         await pilot.pause()
@@ -200,15 +203,15 @@ async def test_live_run_updates_and_dies(tmp_path: Path, monkeypatch: pytest.Mon
 
 def _fake_runs(root: Path, count: int) -> None:
     for _ in range(count):
-        run_id = fmt.new_id()
+        run_id = new_id()
         directory = root / run_id
         directory.mkdir(parents=True)
-        meta = {"format": fmt.FORMAT, "id": run_id, "kind": "train", "created": fmt.now_iso()}
+        meta = {"format": FORMAT, "id": run_id, "kind": "train", "created": now_iso()}
         meta |= {"parents": [], "group": "g", "tags": [], "directions": {}}
-        (directory / fmt.RUN_JSON).write_text(json.dumps(meta))
+        (directory / RUN_JSON).write_text(json.dumps(meta))
         status = {"state": "finished", "heartbeat": time.time()}
-        (directory / fmt.STATUS_JSON).write_text(json.dumps(status))
-        (directory / fmt.SUMMARY_JSON).write_text("{}")
+        (directory / STATUS_JSON).write_text(json.dumps(status))
+        (directory / SUMMARY_JSON).write_text("{}")
 
 
 async def test_a_thousand_runs_open_within_a_second(tmp_path: Path) -> None:

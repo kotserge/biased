@@ -16,8 +16,9 @@ from textual.containers import Vertical
 from textual.widget import Widget
 from textual.widgets import Input, Static
 
-from biased import format as fmt
-from biased.read import StoredRun, describe, flatten, log_files
+from biased.core.clock import parse_iso
+from biased.core.io import Tail
+from biased.read.stored import StoredRun, describe, flatten, log_files
 from biased.tui.data import LOG_TAIL_BYTES, Index, Streams, as_terminal_shows, label_markers
 from biased.tui.widgets import (
     Chart,
@@ -152,7 +153,7 @@ class MetricsView(View):
 
         def plot(chart: Chart, name: str) -> None:
             for run_id in runs:
-                created = fmt.parse_iso(context.index.entries[run_id].meta["created"])
+                created = parse_iso(context.index.entries[run_id].meta["created"])
                 xs, ys = thin(*context.load(run_id).series(name, context.axis, created))
                 if xs:
                     colour = plotext_colour(context.colour(run_id))
@@ -208,7 +209,7 @@ class LogsView(View):
     def __init__(self) -> None:
         super().__init__()
         self.choice = 0
-        self._tail: fmt.Tail | None = None
+        self._tail: Tail | None = None
 
     def compose(self) -> ComposeResult:
         """The log."""
@@ -245,7 +246,7 @@ class LogsView(View):
                 return
             path = files[self.choice % len(files)]
             self.info = f"{path.name}  {self.choice % len(files) + 1} of {len(files)}"
-            self._tail = fmt.Tail(path, max(path.stat().st_size - LOG_TAIL_BYTES, 0))
+            self._tail = Tail(path, max(path.stat().st_size - LOG_TAIL_BYTES, 0))
         text = self._tail.read_bytes().decode(errors="replace")
         if text:
             log.write(label_markers(as_terminal_shows(text), context.load(run_id).segments))

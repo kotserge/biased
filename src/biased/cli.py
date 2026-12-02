@@ -5,8 +5,10 @@ from collections.abc import Sequence
 
 import yaml
 
-from biased import format as fmt
-from biased.read import StoredRun, children, describe, find, run_dirs
+from biased.core.clock import age
+from biased.core.ids import new_id
+from biased.core.layout import DEFAULT_ROOT, DEFAULT_ROOT_ENV, root_dir
+from biased.read.stored import StoredRun, children, describe, find, run_dirs
 
 
 def _ls(args: argparse.Namespace) -> None:
@@ -15,9 +17,7 @@ def _ls(args: argparse.Namespace) -> None:
         run = StoredRun(path)
         meta = run.meta
         tags = ",".join(meta["tags"])
-        rows.append(
-            (run.id, meta["kind"], run.state, fmt.age(meta["created"]), meta["group"], tags)
-        )
+        rows.append((run.id, meta["kind"], run.state, age(meta["created"]), meta["group"], tags))
     widths = [max(len(str(row[column])) for row in rows) for column in range(len(rows[0]))]
     for row in rows:
         print("  ".join(str(value).ljust(width) for value, width in zip(row, widths, strict=True)))
@@ -36,7 +36,7 @@ def _show(args: argparse.Namespace) -> None:
 def _tui(args: argparse.Namespace) -> None:
     from biased.tui import main as tui_main
 
-    tui_main(fmt.root_dir(args.root))
+    tui_main(root_dir(args.root))
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -44,11 +44,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="biased", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("id", help="print a new run id").set_defaults(
-        handler=lambda _: print(fmt.new_id())
+        handler=lambda _: print(new_id())
     )
-    root_help = (
-        f"the run directory root (default ${fmt.DEFAULT_ROOT_ENV}, else ./{fmt.DEFAULT_ROOT})"
-    )
+    root_help = f"the run directory root (default ${DEFAULT_ROOT_ENV}, else ./{DEFAULT_ROOT})"
     ls = commands.add_parser("ls", help="list runs")
     ls.add_argument("--root", help=root_help)
     ls.set_defaults(handler=_ls)

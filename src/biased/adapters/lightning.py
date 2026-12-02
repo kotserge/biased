@@ -5,7 +5,7 @@ stored at step ``k`` matches the records up to ``k``; Lightning itself logs at `
 
 Examples
 --------
->>> with biased.lightning.start(root, id=run_id, config=config) as session:
+>>> with biased.adapters.lightning.start(root, id=run_id, config=config) as session:
 ...     trainer = Trainer(logger=session.logger, callbacks=[session.checkpoint(every=1000)])
 ...     trainer.fit(module, ckpt_path=session.resume_checkpoint)
 """
@@ -23,9 +23,9 @@ from lightning.fabric.utilities.rank_zero import rank_zero_only
 from lightning.pytorch.callbacks import Checkpoint as LightningCheckpoint
 from lightning.pytorch.loggers import Logger as LightningLogger
 
-from biased import format as fmt
-from biased.read import StoredRun
-from biased.run import Parent, Run
+from biased.core.layout import RUN_ID_ENV, RUN_JSON, root_dir
+from biased.read.stored import StoredRun
+from biased.write.run import Parent, Run
 
 CHECKPOINT = "checkpoint"
 
@@ -59,7 +59,7 @@ def _checkpoint(run_dir: Path, file: str | None) -> tuple[str, int] | None:
 
 
 class Logger(LightningLogger):
-    """Lightning's logger interface over a :class:`~biased.run.Run`.
+    """Lightning's logger interface over a :class:`~biased.write.run.Run`.
 
     Hyperparameters are not logged: the run records its config per segment.
     """
@@ -175,15 +175,15 @@ def start(
     Parameters
     ----------
     root, id, kind, config
-        As for :class:`~biased.run.Run`; ``id`` also comes from ``$BIASED_RUN_ID``.
+        As for :class:`~biased.write.run.Run`; ``id`` also comes from ``$BIASED_RUN_ID``.
     parents : Sequence[str | Parent]
-        Parent run ids, or :class:`~biased.run.Parent` to name the file to load; a bare id
+        Parent run ids, or :class:`~biased.write.run.Parent` to name the file to load; a bare id
         loads the parent's latest checkpoint.
     resume_from : str | None
         On resume, the checkpoint to load (its path in the run, as in ``files.jsonl``); by
         default the latest.
     **run_kwargs
-        Passed to :class:`~biased.run.Run` (``group``, ``tags``, ``directions``).
+        Passed to :class:`~biased.write.run.Run` (``group``, ``tags``, ``directions``).
 
     Raises
     ------
@@ -191,13 +191,13 @@ def start(
         When a named checkpoint does not exist, or a parent has no checkpoint.
     """
     rank, local_rank = _ranks()
-    root_path = fmt.root_dir(root)
-    run_id = id or os.environ.get(fmt.RUN_ID_ENV)
+    root_path = root_dir(root)
+    run_id = id or os.environ.get(RUN_ID_ENV)
 
     # Resume from a checkpoint of this run when it exists
     resume = None
     run_dir = root_path / run_id if run_id else None
-    if run_dir is not None and (run_dir / fmt.RUN_JSON).is_file():
+    if run_dir is not None and (run_dir / RUN_JSON).is_file():
         resume = _checkpoint(run_dir, resume_from)
 
     # Each parent's checkpoint

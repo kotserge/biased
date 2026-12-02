@@ -8,7 +8,7 @@ from typing import Any
 
 import psutil
 
-from biased.format import append_jsonl
+from biased.core.io import append_jsonl
 
 logger = logging.getLogger(__name__)
 

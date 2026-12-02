@@ -15,11 +15,49 @@ from typing import Any, Self
 
 import yaml
 
-from biased import format as fmt
-from biased import provenance
-from biased.capture import Capture
-from biased.format import State
-from biased.system import Sampler
+from biased.core.clock import now_iso
+from biased.core.ids import host_name, new_id
+from biased.core.io import (
+    append_jsonl,
+    read_json,
+    read_jsonl,
+    read_segments,
+    write_json,
+    write_text,
+)
+from biased.core.layout import (
+    CONFIG_YAML,
+    FILES_DIR,
+    FILES_JSONL,
+    FORMAT,
+    LOCK_DIR,
+    LOG_MARKER,
+    LOGS_DIR,
+    METRICS_JSONL,
+    RUN_ID_ENV,
+    RUN_JSON,
+    SEGMENT_JSON,
+    SEGMENTS_DIR,
+    SOURCE_PATCH,
+    STAGING_DIR,
+    STATUS_JSON,
+    SUMMARY_JSON,
+    SYSTEM_DIR,
+    log_name,
+    root_dir,
+)
+from biased.core.rules import (
+    HEARTBEAT_INTERVAL,
+    Direction,
+    State,
+    plain_value,
+    summarize,
+    update_summary,
+    visible,
+)
+from biased.write import provenance
+from biased.write.capture import Capture
+from biased.write.system import Sampler
 
 logger = logging.getLogger(__name__)
 
@@ -86,20 +124,20 @@ class Run:
     ) -> None:
         self.rank = _env_rank("RANK") if rank is None else rank
         self.local_rank = _env_rank("LOCAL_RANK") if local_rank is None else local_rank
-        resolved = id or os.environ.get(fmt.RUN_ID_ENV)
+        resolved = id or os.environ.get(RUN_ID_ENV)
         if resolved is None and self.rank != 0:
-            raise ValueError(f"rank {self.rank} needs a run id (id= or ${fmt.RUN_ID_ENV})")
-        self.id: str = resolved or fmt.new_id()
-        self.dir = fmt.root_dir(root) / self.id
+            raise ValueError(f"rank {self.rank} needs a run id (id= or ${RUN_ID_ENV})")
+        self.id: str = resolved or new_id()
+        self.dir = root_dir(root) / self.id
         self.segment = -1
-        self.host = fmt.host_name()
+        self.host = host_name()
 
         self.kind = kind
         self._parents = list(parents)
         self._group = group
         self._tags = list(tags)
         self._config = dict(config or {})
-        self._directions = {name: str(fmt.Direction(d)) for name, d in (directions or {}).items()}
+        self._directions = {name: str(Direction(d)) for name, d in (directions or {}).items()}
         self._resumed_from = resumed_from
 
         self._buffer: list[dict[str, Any]] = []
@@ -130,15 +168,15 @@ class Run:
     # __ Lifecycle _______
 
     def __enter__(self) -> Self:
-        (self.dir / fmt.LOGS_DIR).mkdir(parents=True, exist_ok=True)
-        (self.dir / fmt.SYSTEM_DIR).mkdir(exist_ok=True)
+        (self.dir / LOGS_DIR).mkdir(parents=True, exist_ok=True)
+        (self.dir / SYSTEM_DIR).mkdir(exist_ok=True)
         if self.is_writer:
             self._open_segment()
-            self._previous_env = os.environ.get(fmt.RUN_ID_ENV)
-            os.environ[fmt.RUN_ID_ENV] = self.id
+            self._previous_env = os.environ.get(RUN_ID_ENV)
+            os.environ[RUN_ID_ENV] = self.id
         self._start_capture()
         if self.local_rank == 0:
-            self._sampler = Sampler(self.dir / fmt.SYSTEM_DIR / f"{self.host}.jsonl")
+            self._sampler = Sampler(self.dir / SYSTEM_DIR / f"{self.host}.jsonl")
             self._sampler.start()
         self._install_signal_handler()
         return self
@@ -157,7 +195,7 @@ class Run:
             assert self._flusher is not None
             self._flusher.join()
             self._flush()
-            self._write_status(state=state, ended=fmt.now_iso(), reason=reason, traceback=text)
+            self._write_status(state=state, ended=now_iso(), reason=reason, traceback=text)
             self._restore_env()
         if self._sampler is not None:
             self._sampler.stop()
@@ -178,14 +216,14 @@ class Run:
 
     def _open_segment(self) -> None:
         """Create the run or the next segment of it, then start the flush thread."""
-        run_json = fmt.read_json(self.dir / fmt.RUN_JSON)
+        run_json = read_json(self.dir / RUN_JSON)
         if run_json is None:
             self._create()
         else:
             self.kind, self._directions = run_json["kind"], run_json["directions"]
-        self.segment = len(fmt.read_segments(self.dir))
+        self.segment = len(read_segments(self.dir))
         resumed_from = None if self.segment == 0 else self._resumed_from
-        started = fmt.now_iso()
+        started = now_iso()
         self._write_segment(resumed_from, started)
         self._rebuild_summary()
         self._status = {
@@ -203,13 +241,13 @@ class Run:
         self._flusher.start()
 
     def _create(self) -> None:
-        fmt.write_json(
-            self.dir / fmt.RUN_JSON,
+        write_json(
+            self.dir / RUN_JSON,
             {
-                "format": fmt.FORMAT,
+                "format": FORMAT,
                 "id": self.id,
                 "kind": self.kind,
-                "created": fmt.now_iso(),
+                "created": now_iso(),
                 "parents": [asdict(parent) for parent in self._parents],
                 "group": self._group,
                 "tags": self._tags,
@@ -219,7 +257,7 @@ class Run:
 
     def _write_segment(self, resumed_from: int | None, started: str) -> None:
         """Write ``segments/<n>/``: segment.json, config.yaml, source.patch and lock/."""
-        directory = self.dir / fmt.SEGMENTS_DIR / str(self.segment)
+        directory = self.dir / SEGMENTS_DIR / str(self.segment)
         directory.mkdir(parents=True, exist_ok=True)
         cwd = Path.cwd()
         git_root = provenance.git_root(cwd)
@@ -227,16 +265,16 @@ class Run:
         # Provenance of the work tree and environment
         git = provenance.git_state(git_root) if git_root else None
         if git_root is not None:
-            fmt.write_text(directory / fmt.SOURCE_PATCH, provenance.source_patch(git_root))
+            write_text(directory / SOURCE_PATCH, provenance.source_patch(git_root))
         locks = provenance.lock_files(cwd, git_root)
         if locks:
-            (directory / fmt.LOCK_DIR).mkdir(exist_ok=True)
+            (directory / LOCK_DIR).mkdir(exist_ok=True)
         for path in locks:
-            shutil.copy2(path, directory / fmt.LOCK_DIR / path.name)
+            shutil.copy2(path, directory / LOCK_DIR / path.name)
 
-        fmt.write_text(directory / fmt.CONFIG_YAML, yaml.safe_dump(self._config, sort_keys=False))
-        fmt.write_json(
-            directory / fmt.SEGMENT_JSON,
+        write_text(directory / CONFIG_YAML, yaml.safe_dump(self._config, sort_keys=False))
+        write_json(
+            directory / SEGMENT_JSON,
             {
                 "segment": self.segment,
                 "resumed_from": resumed_from,
@@ -248,14 +286,14 @@ class Run:
         )
 
     def _rebuild_summary(self) -> None:
-        resumed = [segment["resumed_from"] for segment in fmt.read_segments(self.dir)]
-        records = fmt.visible(fmt.read_jsonl(self.dir / fmt.METRICS_JSONL), resumed)
-        self._summary = fmt.summarize(records, self._directions)
-        fmt.write_json(self.dir / fmt.SUMMARY_JSON, self._summary)
+        resumed = [segment["resumed_from"] for segment in read_segments(self.dir)]
+        records = visible(read_jsonl(self.dir / METRICS_JSONL), resumed)
+        self._summary = summarize(records, self._directions)
+        write_json(self.dir / SUMMARY_JSON, self._summary)
 
     def _start_capture(self) -> None:
-        marker = fmt.LOG_MARKER.format(started=fmt.now_iso(), pid=os.getpid())
-        self._capture = Capture(self.dir / fmt.LOGS_DIR / fmt.log_name(self.host, self.rank))
+        marker = LOG_MARKER.format(started=now_iso(), pid=os.getpid())
+        self._capture = Capture(self.dir / LOGS_DIR / log_name(self.host, self.rank))
         self._capture.start(marker)
 
     def _stop_capture(self, text: str | None) -> None:
@@ -281,16 +319,16 @@ class Run:
 
     def _restore_env(self) -> None:
         if self._previous_env is None:
-            os.environ.pop(fmt.RUN_ID_ENV, None)
+            os.environ.pop(RUN_ID_ENV, None)
         else:
-            os.environ[fmt.RUN_ID_ENV] = self._previous_env
+            os.environ[RUN_ID_ENV] = self._previous_env
 
     # __ Writes _______
 
     def _write_status(self, **changes: Any) -> None:
         self._status |= changes
         self._status["heartbeat"] = time.time()
-        fmt.write_json(self.dir / fmt.STATUS_JSON, self._status)
+        write_json(self.dir / STATUS_JSON, self._status)
 
     def _flush(self) -> None:
         """Append buffered metrics and replace summary.json if it changed."""
@@ -298,16 +336,16 @@ class Run:
             records, self._buffer = self._buffer, []
             summary = self._summary if self._summary_dirty else None
             self._summary_dirty = False
-            fmt.append_jsonl(self.dir / fmt.METRICS_JSONL, records)
+            append_jsonl(self.dir / METRICS_JSONL, records)
             if summary is not None:
-                fmt.write_json(self.dir / fmt.SUMMARY_JSON, summary)
+                write_json(self.dir / SUMMARY_JSON, summary)
 
     def _flush_loop(self) -> None:
         last_heartbeat = time.monotonic()
         while not self._stop.wait(FLUSH_INTERVAL):
             try:
                 self._flush()
-                if time.monotonic() - last_heartbeat >= fmt.HEARTBEAT_INTERVAL:
+                if time.monotonic() - last_heartbeat >= HEARTBEAT_INTERVAL:
                     self._write_status()
                     last_heartbeat = time.monotonic()
             except OSError:
@@ -333,17 +371,17 @@ class Run:
             "segment": self.segment,
             "step": step,
             "time": time.time(),
-            "values": {name: fmt.plain_value(value) for name, value in values.items()},
+            "values": {name: plain_value(value) for name, value in values.items()},
         }
         with self._lock:
             self._step = step
             self._buffer.append(record)
-            fmt.update_summary(self._summary, record, self._directions)
+            update_summary(self._summary, record, self._directions)
             self._summary_dirty = True
 
     def staging(self, name: str) -> Path:
         """A path under the run directory, the same on every rank, to write a file to store."""
-        directory = self.dir / fmt.STAGING_DIR
+        directory = self.dir / STAGING_DIR
         directory.mkdir(parents=True, exist_ok=True)
         return directory / name
 
@@ -385,7 +423,7 @@ class Run:
             return None
         source = Path(source)
         step = self.step if step is None else step
-        relative = Path(fmt.FILES_DIR, kind, str(self.segment), str(step), name or source.name)
+        relative = Path(FILES_DIR, kind, str(self.segment), str(step), name or source.name)
         destination = self.dir / relative
         if destination.exists():
             raise FileExistsError(destination)
@@ -410,5 +448,5 @@ class Run:
             "path": str(relative),
         }
         with self._lock:
-            fmt.append_jsonl(self.dir / fmt.FILES_JSONL, [record])
+            append_jsonl(self.dir / FILES_JSONL, [record])
         return str(relative)

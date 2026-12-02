@@ -1,0 +1,131 @@
+"""The rules of the format: states, directions, metric values, summaries and resume visibility."""
+
+import math
+import time
+from collections.abc import Iterable, Mapping, Sequence
+from enum import StrEnum
+from typing import Any
+
+# Seconds between heartbeats; a reader calls a `running` run `dead` after HEARTBEAT_TIMEOUT
+HEARTBEAT_INTERVAL = 5.0
+HEARTBEAT_TIMEOUT = 6 * HEARTBEAT_INTERVAL
+
+
+class State(StrEnum):
+    """The state of a run; ``DEAD`` is only ever derived by readers."""
+
+    RUNNING = "running"
+    FINISHED = "finished"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+    DEAD = "dead"
+
+
+class Direction(StrEnum):
+    """Which end of a metric is best."""
+
+    MIN = "min"
+    MAX = "max"
+
+
+# __ Values _______
+
+
+def plain_value(value: Any) -> float | int | None:
+    """A metric value as a JSON scalar: ints stay ints, non-finite floats become ``None``.
+
+    ``value`` must be a real number or expose ``item()`` (NumPy and torch scalars).
+    """
+    if hasattr(value, "item"):
+        value = value.item()
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def best_of(direction: Direction, a: float, b: float) -> bool:
+    """Whether ``b`` beats ``a`` under ``direction``."""
+    match direction:
+        case Direction.MIN:
+            return b < a
+        case Direction.MAX:
+            return b > a
+        case _:
+            raise ValueError(f"unsupported direction: {direction}")
+
+
+def update_summary(
+    summary: dict[str, dict[str, Any]], record: Mapping[str, Any], directions: Mapping[str, str]
+) -> None:
+    """Fold one ``metrics.jsonl`` object into ``summary`` in place.
+
+    ``summary`` is ``{name: {"last", "last_step", "best", "best_step"}}``; ``best`` only for
+    metrics in ``directions``. ``None`` values (non-finite) count as last but never as best.
+    """
+    step = record["step"]
+    for name, value in record["values"].items():
+        entry = summary.setdefault(name, {})
+        entry["last"], entry["last_step"] = value, step
+        if name not in directions or value is None:
+            continue
+        if "best" not in entry or best_of(Direction(directions[name]), entry["best"], value):
+            entry["best"], entry["best_step"] = value, step
+
+
+def summarize(
+    records: Iterable[Mapping[str, Any]], directions: Mapping[str, str]
+) -> dict[str, dict[str, Any]]:
+    """The summary (see :func:`update_summary`) of ``records``, in order."""
+    summary: dict[str, dict[str, Any]] = {}
+    for record in records:
+        update_summary(summary, record, directions)
+    return summary
+
+
+# __ Resume visibility _______
+
+
+def cutoffs(resumed_from: Sequence[int | None]) -> list[float]:
+    """Per segment, the largest step of its records that stays visible.
+
+    ``resumed_from[t]`` is segment ``t``'s resumed-from step (``None`` for segment 0). A record
+    of segment ``s`` with step ``x`` is visible when ``x <= k_t`` for every later segment ``t``.
+    """
+    result = [math.inf] * len(resumed_from)
+    bound = math.inf
+    for segment in range(len(resumed_from) - 1, -1, -1):
+        result[segment] = bound
+        step = resumed_from[segment]
+        if segment > 0 and step is not None:
+            bound = min(bound, step)
+    return result
+
+
+def visible[T: Mapping[str, Any]](
+    records: Iterable[T], resumed_from: Sequence[int | None]
+) -> list[T]:
+    """The records of ``metrics.jsonl`` or ``files.jsonl`` that no resume has superseded.
+
+    Records of a segment beyond ``resumed_from`` (not yet known to the reader) are kept.
+    """
+    limits = cutoffs(resumed_from)
+    return [
+        record
+        for record in records
+        if record["segment"] >= len(limits) or record["step"] <= limits[record["segment"]]
+    ]
+
+
+# __ State _______
+
+
+def resolve_state(status: Mapping[str, Any], now: float | None = None) -> State:
+    """The state of ``status.json``, ``dead`` for a ``running`` run with a stale heartbeat."""
+    state = State(status["state"])
+    now = time.time() if now is None else now
+    if state is State.RUNNING and now - status["heartbeat"] > HEARTBEAT_TIMEOUT:
+        return State.DEAD
+    return state
