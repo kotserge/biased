@@ -1,26 +1,24 @@
-"""What the TUI reads: the run index and one run's streams, read incrementally and never written."""
+"""The live read API: the run index and one run's streams, read incrementally, never written."""
 
-import os
-import re
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from biased.core.clock import parse_iso
 from biased.core.io import Tail, read_json, read_segments
-from biased.core.layout import RunLayout, layout
-from biased.core.rules import State, resolve_state, visible
+from biased.core.layout import RunLayout
+from biased.core.rules import State, names_parent, resume_steps, run_state, visible
 from biased.core.schema import FileRecord, MetricRecord, RunMeta, Segment, Status, SystemSample
+from biased.read.stored import read_meta, run_dirs
+
+logger = logging.getLogger(__name__)
 
 TERMINAL = (State.FINISHED, State.FAILED, State.INTERRUPTED)
 STEP, TIME = "step", "time"
-ANSI_PATTERN = re.compile(r"\x1b(\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])")
-# Bytes of a log file shown when it is first opened
-LOG_TAIL_BYTES = 1_000_000
 
 
 @dataclass
 class Entry:
-    """One run of the run panel: ``run.json`` and ``status.json``."""
+    """One run of the index: ``run.json`` and ``status.json``."""
 
     dir: Path
     meta: RunMeta
@@ -33,7 +31,7 @@ class Entry:
 
     def state(self, now: float | None = None) -> State:
         """The run state, ``dead`` on a stale heartbeat."""
-        return resolve_state(self.status, now) if self.status else State.RUNNING
+        return run_state(self.status, now)
 
     def matches(self, text: str) -> bool:
         """Whether ``text`` occurs, case ignored, in the id, kind, group or a tag."""
@@ -49,29 +47,38 @@ class Index:
     ----------
     root : Path
         The directory of run directories.
+
+    Attributes
+    ----------
+    entries : dict[str, Entry]
+        The runs read so far, by id, in the order first read.
+    incompatible : set[str]
+        The runs skipped because their format version differs from ``[layout]``.
     """
 
     def __init__(self, root: Path) -> None:
         self.root = root
         self.entries: dict[str, Entry] = {}
+        self.incompatible: set[str] = set()
         self._positions: dict[str, int] = {}
 
     def refresh(self) -> bool:
         """Read new runs and the status of every run not finished; whether anything changed."""
         changed = False
-        try:
-            names = sorted(entry.name for entry in os.scandir(self.root) if entry.is_dir())
-        except FileNotFoundError:
-            names = []
-        for name in names:
-            if name in self.entries:
+        for directory in run_dirs(self.root):
+            name = directory.name
+            if name in self.entries or name in self.incompatible:
                 continue
-            directory = self.root / name
-            meta = read_json(RunLayout(directory).run)
+            run = RunLayout(directory)
+            try:
+                meta = read_meta(run)
+            except ValueError:
+                logger.warning("skipping %s", directory, exc_info=True)
+                self.incompatible.add(name)
+                continue
             if meta is None:
                 continue
-            status = read_json(RunLayout(directory).status)
-            self.entries[name] = Entry(directory, meta, status)
+            self.entries[name] = Entry(directory, meta, read_json(run.status))
             changed = True
         for entry in self.entries.values():
             if entry.status and State(entry.status["state"]) in TERMINAL:
@@ -89,11 +96,7 @@ class Index:
 
     def children(self, run_id: str) -> list[str]:
         """The ids of the runs naming ``run_id`` as a parent."""
-        return [
-            entry.id
-            for entry in self.entries.values()
-            if any(parent["id"] == run_id for parent in entry.meta["parents"])
-        ]
+        return [entry.id for entry in self.entries.values() if names_parent(entry.meta, run_id)]
 
 
 @dataclass
@@ -148,17 +151,13 @@ class Streams:
     @property
     def resumed_from(self) -> list[int | None]:
         """Per known segment, its resumed-from step."""
-        return [segment["resumed_from"] for segment in self.segments]
+        return resume_steps(self.segments)
 
     def visible(self) -> list[MetricRecord]:
         """The visible metric records."""
         if self._visible is None:
             self._visible = visible(self.records, self.resumed_from)
         return self._visible
-
-    def visible_files(self) -> list[FileRecord]:
-        """The visible file records."""
-        return visible(self.files, self.resumed_from)
 
     def metric_names(self) -> list[str]:
         """Every metric name, in order of first appearance."""
@@ -197,32 +196,3 @@ class Streams:
             xs.append(position)
             ys.append(y)
         return xs, ys
-
-
-def as_terminal_shows(text: str) -> str:
-    """``text`` as a terminal leaves it.
-
-    ANSI control sequences are dropped and each line keeps only what follows its last carriage
-    return, the way progress bars redraw.
-    """
-    lines = []
-    for line in ANSI_PATTERN.sub("", text).split("\n"):
-        parts = [part for part in line.split("\r") if part]
-        lines.append(parts[-1] if parts else "")
-    return "\n".join(lines)
-
-
-def label_markers(text: str, segments: list[Segment]) -> str:
-    """``text`` with each process-start marker labelled by the segment nearest in start time."""
-    if not segments:
-        return text
-    starts = [parse_iso(segment["started"]) for segment in segments]
-    lines = []
-    for line in text.splitlines(keepends=True):
-        match = layout().parse_marker(line.rstrip("\n"))
-        if match is not None:
-            started = parse_iso(match["started"])
-            nearest = min(range(len(starts)), key=lambda n: abs(starts[n] - started))
-            line = f"{line.rstrip(chr(10))} segment {nearest}\n"
-        lines.append(line)
-    return "".join(lines)

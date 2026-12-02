@@ -16,8 +16,9 @@ from biased.core.clock import now_iso
 from biased.core.ids import new_id
 from biased.core.layout import RunLayout, layout
 from biased.core.schema import RunMeta, Status
+from biased.read.live import Index
 from biased.tui.app import SELECTED, Explorer, terminal_theme
-from biased.tui.data import Index, as_terminal_shows
+from biased.tui.logtext import as_terminal_shows
 from biased.tui.views import MetricsView, OverviewView, SystemView, _section, shorten
 from biased.tui.widgets import ChartGrid, HelpScreen, LogView, RunsTable, ScrollPane
 

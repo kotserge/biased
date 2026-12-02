@@ -11,7 +11,7 @@ import yaml
 
 from biased.core.io import read_json, read_jsonl, read_segments
 from biased.core.layout import RunLayout, layout, root_dir
-from biased.core.rules import State, resolve_state, visible
+from biased.core.rules import State, names_parent, resume_steps, run_state, visible
 from biased.core.schema import FileRecord, MetricRecord, RunMeta, Segment, Status, Summary
 
 # The fields of status.json and of the latest segment's process that describe() shows
@@ -30,6 +30,21 @@ def run_dirs(root: str | os.PathLike[str] | None = None) -> Iterator[Path]:
     for path in sorted(directory.iterdir()):
         if RunLayout(path).run.is_file():
             yield path
+
+
+def read_meta(run: RunLayout) -> RunMeta | None:
+    """``run.json`` of ``run``, or ``None`` before it is written.
+
+    Raises
+    ------
+    ValueError
+        When the run was written in another format version than ``[layout]`` names.
+    """
+    meta: RunMeta | None = read_json(run.run)
+    version = layout().version
+    if meta is not None and meta["format"] != version:
+        raise ValueError(f"{run.dir}: format {meta['format']}, this reader reads {version}")
+    return meta
 
 
 def flatten(mapping: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
@@ -62,12 +77,9 @@ class StoredRun:
 
     def __post_init__(self) -> None:
         self.layout = RunLayout(self.dir)
-        meta = read_json(self.layout.run)
+        meta = read_meta(self.layout)
         if meta is None:
             raise FileNotFoundError(self.layout.run)
-        version = layout().version
-        if meta["format"] != version:
-            raise ValueError(f"{self.dir}: format {meta['format']}, this reader reads {version}")
         self.meta = meta
         self.status = read_json(self.layout.status)
         self.segments = read_segments(self.layout)
@@ -80,12 +92,12 @@ class StoredRun:
     @property
     def state(self) -> State:
         """The state, ``dead`` for a running run with a stale heartbeat."""
-        return resolve_state(self.status) if self.status else State.RUNNING
+        return run_state(self.status)
 
     @property
     def resumed_from(self) -> list[int | None]:
         """Per segment, the step it resumed from (``None`` for segment 0)."""
-        return [segment["resumed_from"] for segment in self.segments]
+        return resume_steps(self.segments)
 
     def config(self, segment: int = -1) -> dict[str, Any]:
         """The config of ``segment``, by default the latest."""
@@ -162,8 +174,8 @@ def children(id: str, root: str | os.PathLike[str] | None = None) -> list[str]:
     """The ids of the runs that name ``id`` as a parent."""
     found = []
     for path in run_dirs(root):
-        meta = read_json(RunLayout(path).run) or {}
-        if any(parent["id"] == id for parent in meta.get("parents", [])):
+        meta = read_meta(RunLayout(path))
+        if meta is not None and names_parent(meta, id):
             found.append(meta["id"])
     return found
 

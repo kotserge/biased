@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from biased.core.schema import FileRecord, MetricRecord, Status, Summary, Value
+from biased.core.schema import FileRecord, MetricRecord, RunMeta, Segment, Status, Summary, Value
 from biased.core.settings import section
 
 
@@ -100,6 +100,11 @@ def cutoffs(resumed_from: Sequence[int | None]) -> list[float]:
     return result
 
 
+def resume_steps(segments: Iterable[Segment]) -> list[int | None]:
+    """Per segment, the step it resumed from (``None`` for segment 0)."""
+    return [segment["resumed_from"] for segment in segments]
+
+
 def visible[T: MetricRecord | FileRecord](
     records: Iterable[T], resumed_from: Sequence[int | None]
 ) -> list[T]:
@@ -137,3 +142,16 @@ def resolve_state(status: Status, now: float | None = None) -> State:
     if state is State.RUNNING and now - status["heartbeat"] > heartbeat_timeout(status):
         return State.DEAD
     return state
+
+
+def run_state(status: Status | None, now: float | None = None) -> State:
+    """:func:`resolve_state` of ``status``; ``running`` before ``status.json`` is first written."""
+    return resolve_state(status, now) if status else State.RUNNING
+
+
+# __ Lineage _______
+
+
+def names_parent(meta: RunMeta, run_id: str) -> bool:
+    """Whether the run of ``meta`` names ``run_id`` as a parent."""
+    return any(parent["id"] == run_id for parent in meta["parents"])

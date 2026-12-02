@@ -19,7 +19,7 @@ from textual.widgets import ContentSwitcher, Input, Static
 
 from biased.core.clock import age
 from biased.core.rules import State
-from biased.tui.data import STEP, Index, Streams
+from biased.read.live import STEP, Index, Streams
 from biased.tui.views import VIEWS, Context, LogsView, View
 from biased.tui.widgets import (
     ChartGrid,

@@ -19,8 +19,9 @@ from textual.widgets import Input, Static
 from biased.core.clock import parse_iso
 from biased.core.io import Tail
 from biased.core.layout import RunLayout
+from biased.read.live import Index, Streams
 from biased.read.stored import StoredRun, describe, flatten
-from biased.tui.data import LOG_TAIL_BYTES, Index, Streams, as_terminal_shows, label_markers
+from biased.tui.logtext import LOG_TAIL_BYTES, as_terminal_shows, label_markers
 from biased.tui.widgets import (
     Chart,
     ChartGrid,
