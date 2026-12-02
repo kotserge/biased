@@ -52,7 +52,7 @@ def test_finished_run_is_plain_files(tmp_path: Path) -> None:
     run = biased.load(run_id, tmp_path)
     assert run.state is biased.State.FINISHED
     assert list(run.metrics()["step"]) == list(range(1, 13))
-    assert run.summary()["loss"]["best_step"] == 12
+    assert run.summary()["loss"].get("best_step") == 12
     assert [f["step"] for f in run.files("checkpoint")] == [5, 10]
     assert (directory / run.files()[0]["path"]).read_text() == "weights at 5\n"
     assert "segment 0 from step 0" in run.logs()[0].read_text()
@@ -65,7 +65,8 @@ def test_exception_is_failed_with_traceback(tmp_path: Path) -> None:
 
     run = biased.load(run_id, tmp_path)
     assert run.state is biased.State.FAILED
-    assert "RuntimeError: toy failure" in run.status["traceback"]
+    assert run.status is not None
+    assert "RuntimeError: toy failure" in (run.status["traceback"] or "")
     assert "RuntimeError: toy failure" in run.logs()[0].read_text()
 
 
@@ -78,6 +79,7 @@ def test_sigterm_is_interrupted(tmp_path: Path) -> None:
 
     run = biased.load(run_id, tmp_path)
     assert run.state is biased.State.INTERRUPTED
+    assert run.status is not None
     assert run.status["reason"] == "SIGTERM"
 
 
@@ -89,6 +91,7 @@ def test_sigkill_is_dead_after_the_heartbeat_timeout(tmp_path: Path) -> None:
     process.wait(WAIT)
 
     status = biased.load(run_id, tmp_path).status
+    assert status is not None
     assert resolve_state(status) is biased.State.RUNNING
     later = status["heartbeat"] + heartbeat_timeout(status) + 1
     assert resolve_state(status, now=later) is biased.State.DEAD

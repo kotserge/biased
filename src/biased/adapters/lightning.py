@@ -24,8 +24,9 @@ from lightning.pytorch.callbacks import Checkpoint as LightningCheckpoint
 from lightning.pytorch.loggers import Logger as LightningLogger
 
 from biased.core.layout import RunLayout, layout, root_dir
+from biased.core.schema import Parent
 from biased.read.stored import StoredRun
-from biased.write.run import Parent, Run
+from biased.write.run import Run
 
 CHECKPOINT = "checkpoint"
 

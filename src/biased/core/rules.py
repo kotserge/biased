@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from biased.core.schema import FileRecord, MetricRecord, Status, Summary, Value
 from biased.core.settings import section
 
 
@@ -30,7 +31,7 @@ class Direction(StrEnum):
 # __ Values _______
 
 
-def plain_value(value: Any) -> float | int | None:
+def plain_value(value: Any) -> Value:
     """A metric value as a JSON scalar: ints stay ints, non-finite floats become ``None``.
 
     ``value`` must be a real number or expose ``item()`` (NumPy and torch scalars).
@@ -56,9 +57,7 @@ def best_of(direction: Direction, a: float, b: float) -> bool:
             raise ValueError(f"unsupported direction: {direction}")
 
 
-def update_summary(
-    summary: dict[str, dict[str, Any]], record: Mapping[str, Any], directions: Mapping[str, str]
-) -> None:
+def update_summary(summary: Summary, record: MetricRecord, directions: Mapping[str, str]) -> None:
     """Fold one ``metrics.jsonl`` object into ``summary`` in place.
 
     ``summary`` is ``{name: {"last", "last_step", "best", "best_step"}}``; ``best`` only for
@@ -66,7 +65,7 @@ def update_summary(
     """
     step = record["step"]
     for name, value in record["values"].items():
-        entry = summary.setdefault(name, {})
+        entry = summary.setdefault(name, {"last": value, "last_step": step})
         entry["last"], entry["last_step"] = value, step
         if name not in directions or value is None:
             continue
@@ -74,11 +73,9 @@ def update_summary(
             entry["best"], entry["best_step"] = value, step
 
 
-def summarize(
-    records: Iterable[Mapping[str, Any]], directions: Mapping[str, str]
-) -> dict[str, dict[str, Any]]:
+def summarize(records: Iterable[MetricRecord], directions: Mapping[str, str]) -> Summary:
     """The summary (see :func:`update_summary`) of ``records``, in order."""
-    summary: dict[str, dict[str, Any]] = {}
+    summary: Summary = {}
     for record in records:
         update_summary(summary, record, directions)
     return summary
@@ -103,7 +100,7 @@ def cutoffs(resumed_from: Sequence[int | None]) -> list[float]:
     return result
 
 
-def visible[T: Mapping[str, Any]](
+def visible[T: MetricRecord | FileRecord](
     records: Iterable[T], resumed_from: Sequence[int | None]
 ) -> list[T]:
     """The records of ``metrics.jsonl`` or ``files.jsonl`` that no resume has superseded.
@@ -128,12 +125,12 @@ class StateSettings:
     heartbeat_misses: int
 
 
-def heartbeat_timeout(status: Mapping[str, Any]) -> float:
+def heartbeat_timeout(status: Status) -> float:
     """Seconds without a heartbeat after which the ``running`` run of ``status.json`` is dead."""
     return section("state", StateSettings).heartbeat_misses * status["heartbeat_interval"]
 
 
-def resolve_state(status: Mapping[str, Any], now: float | None = None) -> State:
+def resolve_state(status: Status, now: float | None = None) -> State:
     """The state of ``status.json``, ``dead`` for a ``running`` run with a stale heartbeat."""
     state = State(status["state"])
     now = time.time() if now is None else now

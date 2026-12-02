@@ -9,6 +9,7 @@ from typing import Any
 
 from biased.core.ids import host_name
 from biased.core.layout import RunLayout
+from biased.core.schema import Segment
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -30,7 +31,7 @@ def _replace(path: Path, text: str) -> None:
     os.replace(temporary, path)
 
 
-def append_jsonl(path: Path, records: Sequence[Mapping[str, Any]]) -> None:
+def append_jsonl(path: Path, records: Sequence[Mapping[str, object]]) -> None:
     """Append ``records`` to ``path``, one object per line, in a single write."""
     if not records:
         return
@@ -78,22 +79,22 @@ class Tail:
         self.offset += end
         return data[:end]
 
-    def read_records(self) -> list[dict[str, Any]]:
-        """The JSON objects appended since the last call."""
+    def read_records(self) -> list[Any]:
+        """The JSON objects appended since the last call; see :mod:`biased.core.schema`."""
         return [json.loads(line) for line in self.read_bytes().splitlines() if line.strip()]
 
 
-def read_jsonl(path: Path) -> list[dict[str, Any]]:
+def read_jsonl(path: Path) -> list[Any]:
     """Every complete JSON object of a stream; ``[]`` when it does not exist."""
     return Tail(path).read_records()
 
 
-def read_segments(run: RunLayout) -> list[dict[str, Any]]:
+def read_segments(run: RunLayout) -> list[Segment]:
     """The ``segment.json`` objects of ``run``, by segment number.
 
     Stops at the first segment whose ``segment.json`` is not visible yet.
     """
-    segments = []
+    segments: list[Segment] = []
     while segment := read_json(run.segment(len(segments))):
         segments.append(segment)
     return segments

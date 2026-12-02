@@ -4,12 +4,12 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from biased.core.clock import parse_iso
 from biased.core.io import Tail, read_json, read_segments
 from biased.core.layout import RunLayout, layout
 from biased.core.rules import State, resolve_state, visible
+from biased.core.schema import FileRecord, MetricRecord, RunMeta, Segment, Status, SystemSample
 
 TERMINAL = (State.FINISHED, State.FAILED, State.INTERRUPTED)
 STEP, TIME = "step", "time"
@@ -23,8 +23,8 @@ class Entry:
     """One run of the run panel: ``run.json`` and ``status.json``."""
 
     dir: Path
-    meta: dict[str, Any]
-    status: dict[str, Any]
+    meta: RunMeta
+    status: Status | None
 
     @property
     def id(self) -> str:
@@ -70,13 +70,13 @@ class Index:
             meta = read_json(RunLayout(directory).run)
             if meta is None:
                 continue
-            status = read_json(RunLayout(directory).status) or {}
+            status = read_json(RunLayout(directory).status)
             self.entries[name] = Entry(directory, meta, status)
             changed = True
         for entry in self.entries.values():
             if entry.status and State(entry.status["state"]) in TERMINAL:
                 continue
-            status = read_json(RunLayout(entry.dir).status) or {}
+            status = read_json(RunLayout(entry.dir).status)
             changed |= status != entry.status
             entry.status = status
         return changed
@@ -107,12 +107,12 @@ class Streams:
     """
 
     dir: Path
-    segments: list[dict[str, Any]] = field(default_factory=list)
-    records: list[dict[str, Any]] = field(default_factory=list)
-    files: list[dict[str, Any]] = field(default_factory=list)
-    system: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    segments: list[Segment] = field(default_factory=list)
+    records: list[MetricRecord] = field(default_factory=list)
+    files: list[FileRecord] = field(default_factory=list)
+    system: dict[str, list[SystemSample]] = field(default_factory=dict)
     _tails: dict[Path, Tail] = field(default_factory=dict)
-    _visible: list[dict[str, Any]] | None = None
+    _visible: list[MetricRecord] | None = None
 
     def _tail(self, path: Path) -> Tail:
         if path not in self._tails:
@@ -150,13 +150,13 @@ class Streams:
         """Per known segment, its resumed-from step."""
         return [segment["resumed_from"] for segment in self.segments]
 
-    def visible(self) -> list[dict[str, Any]]:
+    def visible(self) -> list[MetricRecord]:
         """The visible metric records."""
         if self._visible is None:
             self._visible = visible(self.records, self.resumed_from)
         return self._visible
 
-    def visible_files(self) -> list[dict[str, Any]]:
+    def visible_files(self) -> list[FileRecord]:
         """The visible file records."""
         return visible(self.files, self.resumed_from)
 
@@ -212,7 +212,7 @@ def as_terminal_shows(text: str) -> str:
     return "\n".join(lines)
 
 
-def label_markers(text: str, segments: list[dict[str, Any]]) -> str:
+def label_markers(text: str, segments: list[Segment]) -> str:
     """``text`` with each process-start marker labelled by the segment nearest in start time."""
     if not segments:
         return text

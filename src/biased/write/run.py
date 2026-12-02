@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 from types import FrameType, TracebackType
 from typing import Any, Self
@@ -34,20 +34,13 @@ from biased.core.rules import (
     update_summary,
     visible,
 )
+from biased.core.schema import FileRecord, MetricRecord, Parent, Status, Summary
 from biased.write import provenance
 from biased.write.capture import Capture
 from biased.write.settings import writer
 from biased.write.system import Sampler
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class Parent:
-    """A run this run builds on, and the file loaded from it (relative to its run directory)."""
-
-    id: str
-    file: str | None = None
 
 
 def _env_rank(name: str) -> int:
@@ -118,11 +111,11 @@ class Run:
         self._directions = {name: str(Direction(d)) for name, d in (directions or {}).items()}
         self._resumed_from = resumed_from
 
-        self._buffer: list[dict[str, Any]] = []
-        self._summary: dict[str, dict[str, Any]] = {}
+        self._buffer: list[MetricRecord] = []
+        self._summary: Summary = {}
         self._summary_dirty = False
         self._step: int | None = None
-        self._status: dict[str, Any] = {}
+        self._status: Status | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._flusher: threading.Thread | None = None
@@ -173,7 +166,11 @@ class Run:
             assert self._flusher is not None
             self._flusher.join()
             self._flush()
-            self._write_status(state=state, ended=now_iso(), reason=reason, traceback=text)
+            status = self._status
+            assert status is not None
+            status["state"], status["ended"] = state, now_iso()
+            status["reason"], status["traceback"] = reason, text
+            self._write_status()
             self._restore_env()
         if self._sampler is not None:
             self._sampler.stop()
@@ -210,10 +207,11 @@ class Run:
             "host": self.host,
             "pid": os.getpid(),
             "started": started,
-            "heartbeat_interval": writer().heartbeat_interval,
             "ended": None,
             "reason": None,
             "traceback": None,
+            "heartbeat": time.time(),
+            "heartbeat_interval": writer().heartbeat_interval,
         }
         self._write_status()
         self._flusher = threading.Thread(target=self._flush_loop, name="biased-flush", daemon=True)
@@ -304,8 +302,8 @@ class Run:
 
     # __ Writes _______
 
-    def _write_status(self, **changes: Any) -> None:
-        self._status |= changes
+    def _write_status(self) -> None:
+        assert self._status is not None
         self._status["heartbeat"] = time.time()
         write_json(self.layout.status, self._status)
 
@@ -346,7 +344,7 @@ class Run:
             return
         if self._step is not None and step < self._step:
             raise ValueError(f"step {step} is below the last logged step {self._step}")
-        record = {
+        record: MetricRecord = {
             "segment": self.segment,
             "step": step,
             "time": time.time(),
@@ -419,7 +417,7 @@ class Run:
 
         # Metrics up to this step reach disk before the file is recorded
         self._flush()
-        record = {
+        record: FileRecord = {
             "segment": self.segment,
             "step": step,
             "time": time.time(),

@@ -12,6 +12,11 @@ import yaml
 from biased.core.io import read_json, read_jsonl, read_segments
 from biased.core.layout import RunLayout, layout, root_dir
 from biased.core.rules import State, resolve_state, visible
+from biased.core.schema import FileRecord, MetricRecord, RunMeta, Segment, Status, Summary
+
+# The fields of status.json and of the latest segment's process that describe() shows
+STATUS_KEYS = ("segment", "host", "reason", "ended")
+PROCESS_KEYS = ("argv", "host", "job_id", "devices", "python")
 
 
 def run_dirs(root: str | os.PathLike[str] | None = None) -> Iterator[Path]:
@@ -50,9 +55,9 @@ class StoredRun:
     """
 
     dir: Path
-    meta: dict[str, Any] = field(init=False)
-    status: dict[str, Any] = field(init=False)
-    segments: list[dict[str, Any]] = field(init=False)
+    meta: RunMeta = field(init=False)
+    status: Status | None = field(init=False)
+    segments: list[Segment] = field(init=False)
     layout: RunLayout = field(init=False)
 
     def __post_init__(self) -> None:
@@ -64,7 +69,7 @@ class StoredRun:
         if meta["format"] != version:
             raise ValueError(f"{self.dir}: format {meta['format']}, this reader reads {version}")
         self.meta = meta
-        self.status = read_json(self.layout.status) or {}
+        self.status = read_json(self.layout.status)
         self.segments = read_segments(self.layout)
 
     @property
@@ -89,11 +94,11 @@ class StoredRun:
         path = self.layout.config(self.segments[segment]["segment"])
         return yaml.safe_load(path.read_text()) or {}
 
-    def summary(self) -> dict[str, dict[str, Any]]:
+    def summary(self) -> Summary:
         """``summary.json``: last and best value per metric over visible records."""
         return read_json(self.layout.summary) or {}
 
-    def metric_records(self) -> list[dict[str, Any]]:
+    def metric_records(self) -> list[MetricRecord]:
         """The visible ``metrics.jsonl`` objects, in order."""
         return visible(read_jsonl(self.layout.metrics), self.resumed_from)
 
@@ -105,12 +110,12 @@ class StoredRun:
         ]
         return pd.DataFrame(rows, columns=None if rows else ["segment", "step", "time"])
 
-    def files(self, kind: str | None = None) -> list[dict[str, Any]]:
+    def files(self, kind: str | None = None) -> list[FileRecord]:
         """The visible ``files.jsonl`` objects, of ``kind`` when given."""
         records = visible(read_jsonl(self.layout.files), self.resumed_from)
         return [record for record in records if kind is None or record["kind"] == kind]
 
-    def latest_file(self, kind: str) -> dict[str, Any] | None:
+    def latest_file(self, kind: str) -> FileRecord | None:
         """The visible file of ``kind`` with the largest step, the later record on a tie."""
         records = self.files(kind)
         return max(reversed(records), key=lambda r: r["step"]) if records else None
@@ -169,8 +174,9 @@ def describe(run: StoredRun, children: list[str]) -> dict[str, Any]:
     Holds status, parents and children, the provenance of the latest segment, summary, files,
     config and the traceback of a failed run.
     """
-    segment = run.segments[-1] if run.segments else {}
-    process = segment.get("process", {})
+    segment = run.segments[-1] if run.segments else None
+    process = segment["process"] if segment else None
+    status = run.status
     lock_dir = run.layout.lock_dir(len(run.segments) - 1)
     return {
         "id": run.id,
@@ -182,20 +188,16 @@ def describe(run: StoredRun, children: list[str]) -> dict[str, Any]:
         "parents": run.meta["parents"],
         "children": children,
         "segments": len(run.segments),
-        "status": {key: run.status.get(key) for key in ("segment", "host", "reason", "ended")},
+        "status": {key: status.get(key) if status else None for key in STATUS_KEYS},
         "provenance": {
-            "git": segment.get("git"),
-            "argv": process.get("argv"),
-            "host": process.get("host"),
-            "job_id": process.get("job_id"),
-            "devices": process.get("devices"),
-            "python": process.get("python"),
+            "git": segment["git"] if segment else None,
+            **{key: process.get(key) if process else None for key in PROCESS_KEYS},
             "lock_files": sorted(p.name for p in lock_dir.glob("*")),
         },
         "summary": run.summary(),
         "files": [f"{r['kind']} step {r['step']}: {r['path']}" for r in run.files()],
         "config": run.config(),
-        "traceback": run.status.get("traceback"),
+        "traceback": status["traceback"] if status else None,
     }
 
 

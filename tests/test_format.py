@@ -6,6 +6,7 @@ from pathlib import Path
 from biased.core.ids import new_id
 from biased.core.io import Tail
 from biased.core.rules import plain_value, summarize, visible
+from biased.core.schema import MetricRecord
 
 
 def test_ids_are_uuid7_sorted_by_time() -> None:
@@ -15,8 +16,9 @@ def test_ids_are_uuid7_sorted_by_time() -> None:
 
 
 def test_visible_hides_records_past_each_later_resume() -> None:
-    records = [
-        {"segment": s, "step": x} for s, x in [(0, 1), (0, 5), (0, 9), (1, 6), (1, 8), (2, 4)]
+    records: list[MetricRecord] = [
+        {"segment": s, "step": x, "time": 0.0, "values": {}}
+        for s, x in [(0, 1), (0, 5), (0, 9), (1, 6), (1, 8), (2, 4)]
     ]
     # Segment 1 resumed from 5, segment 2 from 7: segment 0 keeps <= 5, segment 1 keeps <= 7
     kept = visible(records, [None, 5, 7])
@@ -24,18 +26,19 @@ def test_visible_hides_records_past_each_later_resume() -> None:
 
 
 def test_visible_keeps_records_of_unknown_segments() -> None:
-    assert visible([{"segment": 1, "step": 9}], [None]) == [{"segment": 1, "step": 9}]
+    record: MetricRecord = {"segment": 1, "step": 9, "time": 0.0, "values": {}}
+    assert visible([record], [None]) == [record]
 
 
 def test_summary_best_follows_direction_and_skips_none() -> None:
-    records = [
-        {"step": 1, "values": {"loss": 2.0, "acc": 0.1}},
-        {"step": 2, "values": {"loss": 1.0, "acc": 0.3}},
-        {"step": 3, "values": {"loss": None, "acc": 0.2}},
+    records: list[MetricRecord] = [
+        {"segment": 0, "step": 1, "time": 0.0, "values": {"loss": 2.0, "acc": 0.1}},
+        {"segment": 0, "step": 2, "time": 0.0, "values": {"loss": 1.0, "acc": 0.3}},
+        {"segment": 0, "step": 3, "time": 0.0, "values": {"loss": None, "acc": 0.2}},
     ]
     summary = summarize(records, {"loss": "min", "acc": "max"})
     assert summary["loss"] == {"last": None, "last_step": 3, "best": 1.0, "best_step": 2}
-    assert summary["acc"]["best"] == 0.3
+    assert summary["acc"].get("best") == 0.3
 
 
 def test_plain_value_maps_non_finite_to_none() -> None:

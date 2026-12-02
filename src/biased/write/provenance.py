@@ -9,8 +9,8 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
+from biased.core.schema import Git, Process
 from biased.core.settings import section
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ def _settings() -> ProvenanceSettings:
     return section("provenance", ProvenanceSettings)
 
 
-def process() -> dict[str, Any]:
+def process() -> Process:
     """The current process: argv, host, pid, cwd, Python, scheduler job id and visible devices."""
     settings = _settings()
     job_id = next((os.environ[n] for n in settings.job_id_variables if n in os.environ), "")
@@ -62,7 +62,7 @@ def git_root(cwd: Path) -> Path | None:
     return Path(result.stdout.strip()) if result.returncode == 0 else None
 
 
-def git_state(root: Path) -> dict[str, str]:
+def git_state(root: Path) -> Git:
     """``sha`` and ``branch`` of the work tree at ``root``; ``branch`` is empty when detached."""
     sha = _git("rev-parse", "HEAD", cwd=root).stdout.strip()
     branch = _git("branch", "--show-current", cwd=root).stdout.strip()

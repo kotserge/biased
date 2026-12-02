@@ -15,6 +15,7 @@ import biased
 from biased.core.clock import now_iso
 from biased.core.ids import new_id
 from biased.core.layout import RunLayout, layout
+from biased.core.schema import RunMeta, Status
 from biased.tui.app import SELECTED, Explorer, terminal_theme
 from biased.tui.data import Index, as_terminal_shows
 from biased.tui.views import MetricsView, OverviewView, SystemView, _section, shorten
@@ -205,10 +206,29 @@ def _fake_runs(root: Path, count: int) -> None:
         directory = root / run_id
         directory.mkdir(parents=True)
         run = RunLayout(directory)
-        meta = {"format": layout().version, "id": run_id, "kind": "train", "created": now_iso()}
-        meta |= {"parents": [], "group": "g", "tags": [], "directions": {}}
+        meta: RunMeta = {
+            "format": layout().version,
+            "id": run_id,
+            "kind": "train",
+            "created": now_iso(),
+            "parents": [],
+            "group": "g",
+            "tags": [],
+            "directions": {},
+        }
         run.run.write_text(json.dumps(meta))
-        status = {"state": "finished", "heartbeat": time.time(), "heartbeat_interval": 5.0}
+        status: Status = {
+            "state": "finished",
+            "segment": 0,
+            "host": "h",
+            "pid": 1,
+            "started": meta["created"],
+            "ended": meta["created"],
+            "reason": None,
+            "traceback": None,
+            "heartbeat": time.time(),
+            "heartbeat_interval": 5.0,
+        }
         run.status.write_text(json.dumps(status))
         run.summary.write_text("{}")
 
