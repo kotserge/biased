@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from rich.console import Group, RenderableType
+from rich.table import Table
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Vertical
@@ -17,7 +19,15 @@ from textual.widgets import Input, Static
 from biased import format as fmt
 from biased.read import StoredRun, describe, flatten, log_files
 from biased.tui.data import LOG_TAIL_BYTES, Index, Streams, as_terminal_shows, label_markers
-from biased.tui.widgets import Chart, ChartGrid, LogView, ScrollPane, plotext_colour, thin
+from biased.tui.widgets import (
+    Chart,
+    ChartGrid,
+    LogView,
+    Placeholder,
+    ScrollPane,
+    plotext_colour,
+    thin,
+)
 
 # Overview key columns fit their section's longest key, up to this many characters
 MAX_KEY_WIDTH = 40
@@ -61,7 +71,14 @@ class View(Vertical):
     Subclasses set :attr:`title`, compose their widgets and implement :meth:`draw`.
     """
 
+    DEFAULT_CSS = """
+    View > Placeholder { display: none; text-style: dim; padding: 1 0; }
+    View > Placeholder.-shown { display: block; }
+    """
+
     title: ClassVar[str]
+    # Whether the view plots against the x-axis `x` cycles
+    uses_axis: ClassVar[bool] = False
     info = ""
 
     def __init__(self) -> None:
@@ -80,8 +97,14 @@ class View(Vertical):
         return grids.first() if grids else None
 
     def body(self) -> Widget:
-        """The widget focused when the view gets focus."""
-        raise NotImplementedError
+        """The widget focused when the view gets focus.
+
+        The first chart shown, else the placeholder saying why none is; views without charts
+        override this.
+        """
+        assert self.grid is not None
+        shown = [chart for chart in self.grid.charts if not chart.has_class("-empty")]
+        return shown[0] if shown else self.query_one(Placeholder)
 
     def draw(self, context: Context) -> None:
         """Draw from ``context``; may be called on every poll."""
@@ -90,10 +113,22 @@ class View(Vertical):
     def reset(self) -> None:
         """Forget what was drawn for the previous highlighted run."""
 
-    def _filtered(self, names: list[str]) -> list[str]:
-        text = self.filter.value.lower() if self.filter else ""
-        kept = [name for name in names if text in name.lower()]
+    def position(self) -> str:
+        """Where the view is scrolled to, if it scrolls; else empty."""
+        return ""
+
+    def _filtered(self, names: list[str], *, noun: str, source: str) -> list[str]:
+        """The ``names`` the filter keeps; says in the placeholder why none are, if so."""
+        text = self.filter.value if self.filter else ""
+        kept = [name for name in names if text.lower() in name.lower()]
         self.info = "" if len(kept) == len(names) else f" filtered from {len(names)} total"
+
+        placeholder = self.query_one(Placeholder)
+        if not names:
+            placeholder.update(f"No {noun} in {source} yet")
+        elif not kept:
+            placeholder.update(f'No {noun} match "{text}" ({len(names)} in {source})')
+        placeholder.set_class(not kept, "-shown")
         return kept
 
 
@@ -101,22 +136,19 @@ class MetricsView(View):
     """One chart per metric, the shown runs overlaid against the x-axis."""
 
     title = "Metrics"
+    uses_axis = True
 
     def compose(self) -> ComposeResult:
         """A filter and a 3x3 grid."""
         yield Input(placeholder="filter metrics", classes="filter")
+        yield Placeholder()
         yield ChartGrid(3, 3)
-
-    def body(self) -> Widget:
-        """The first chart."""
-        assert self.grid is not None
-        return self.grid.charts[0]
 
     def draw(self, context: Context) -> None:
         """Chart every metric of the shown runs."""
         runs = context.shown
         names = list(dict.fromkeys(n for r in runs for n in context.load(r).metric_names()))
-        kept = self._filtered(names)
+        kept = self._filtered(names, noun="metrics", source="the shown runs")
 
         def plot(chart: Chart, name: str) -> None:
             for run_id in runs:
@@ -139,12 +171,8 @@ class SystemView(View):
     def compose(self) -> ComposeResult:
         """A filter and a 2x3 grid."""
         yield Input(placeholder="filter system metrics", classes="filter")
+        yield Placeholder()
         yield ChartGrid(2, 3)
-
-    def body(self) -> Widget:
-        """The first chart."""
-        assert self.grid is not None
-        return self.grid.charts[0]
 
     def draw(self, context: Context) -> None:
         """Chart every quantity of every host."""
@@ -154,7 +182,7 @@ class SystemView(View):
         for host, samples in (streams.system if streams else {}).items():
             for quantity in dict.fromkeys(q for sample in samples for q in sample["values"]):
                 charts[f"{host} {quantity}"] = (host, quantity)
-        kept = self._filtered(list(charts))
+        kept = self._filtered(list(charts), noun="system metrics", source="the highlighted run")
 
         def plot(chart: Chart, name: str) -> None:
             assert streams is not None and run_id is not None
@@ -189,6 +217,10 @@ class LogsView(View):
     def body(self) -> Widget:
         """The log."""
         return self.query_one(LogView)
+
+    def position(self) -> str:
+        """The visible line range of the log."""
+        return line_range(self.body())
 
     def reset(self) -> None:
         """Reread the log from its tail on the next draw."""
@@ -228,14 +260,28 @@ def shorten(key: str, width: int) -> str:
     return key[:head] + ELLIPSIS + key[len(key) - tail :]
 
 
-def _section(text: Text, title: str, values: Mapping[str, Any]) -> None:
-    text.append(title, style="bold")
-    text.append(f" [{len(values)} items]\n", style="dim")
+def line_range(widget: Widget) -> str:
+    """``first-last of total`` lines of ``widget`` in view, or empty if all of them are."""
+    total, height = widget.virtual_size.height, widget.size.height
+    # A pane not laid out yet has no height
+    if height == 0 or total <= height:
+        return ""
+    top = round(widget.scroll_y)
+    return f"{top + 1}-{min(top + height, total)} of {total}"
+
+
+def _section(title: str, values: Mapping[str, Any]) -> list[RenderableType]:
+    """A section header and its key-value grid; long values wrap within their column."""
+    header = Text(title, style="bold")
+    header.append(f" [{len(values)} items]", style="dim")
     width = min(max((len(key) for key in values), default=0), MAX_KEY_WIDTH)
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column(width=width, no_wrap=True, style="dim")
+    grid.add_column(overflow="fold")
     for key, value in values.items():
-        text.append(f"{shorten(key, width):<{width}}  ", style="dim")
-        text.append(f"{', '.join(map(str, value)) if isinstance(value, list) else value}\n")
-    text.append("\n")
+        shown = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+        grid.add_row(shorten(key, width), Text(shown))
+    return [header, grid, Text()]
 
 
 class OverviewView(View):
@@ -252,6 +298,10 @@ class OverviewView(View):
         """The scroll pane."""
         return self.query_one(ScrollPane)
 
+    def position(self) -> str:
+        """The visible line range of the overview."""
+        return line_range(self.body())
+
     def draw(self, context: Context) -> None:
         """Describe the highlighted run in key-value sections."""
         widget = self.query_one("#overview-text", Static)
@@ -263,18 +313,16 @@ class OverviewView(View):
         traceback = description.pop("traceback")
         files = description.pop("files")
 
-        text = Text()
         run_values = {k: v for k, v in description.items() if not isinstance(v, dict)}
         run_values["parents"] = [parent["id"] for parent in run_values["parents"]]
-        _section(text, "Run", run_values)
+        parts = _section("Run", run_values)
         for key, value in description.items():
             if isinstance(value, dict):
-                _section(text, key.capitalize(), flatten(value))
-        _section(text, "Files", {str(n): path for n, path in enumerate(files)})
+                parts += _section(key.capitalize(), flatten(value))
+        parts += _section("Files", {str(n): path for n, path in enumerate(files)})
         if traceback:
-            text.append("Traceback\n", style="bold")
-            text.append(traceback, style="red")
-        widget.update(text)
+            parts += [Text("Traceback", style="bold"), Text(traceback, style="red")]
+        widget.update(Group(*parts))
         self.info = context.highlighted
 
 

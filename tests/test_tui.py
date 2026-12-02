@@ -1,10 +1,13 @@
 """Stage v2: the explorer over toy runs, driven by Textual's pilot."""
 
+import io
 import json
 import time
 from pathlib import Path
 
 import pytest
+from rich.console import Console
+from rich.table import Table
 from test_run import WAIT, _toy, _wait_for_line
 from textual.widgets import Static
 
@@ -12,14 +15,16 @@ import biased
 from biased import format as fmt
 from biased.tui.app import SELECTED, Explorer, terminal_theme
 from biased.tui.data import Index, as_terminal_shows
-from biased.tui.views import MetricsView, OverviewView, SystemView, shorten
+from biased.tui.views import MetricsView, OverviewView, SystemView, _section, shorten
 from biased.tui.widgets import ChartGrid, HelpScreen, LogView, RunsTable, ScrollPane
 
 SIZE = (180, 50)
 
 
-def _text(app: Explorer, selector: str) -> str:
-    return str(app.query_one(selector, Static).render())
+def _text(app: Explorer, selector: str, width: int = SIZE[0]) -> str:
+    console = Console(width=width, file=io.StringIO(), record=True)
+    console.print(app.query_one(selector, Static).content)
+    return console.export_text()
 
 
 def _snapshot(root: Path) -> dict[str, tuple[int, int]]:
@@ -79,11 +84,19 @@ async def test_views_and_vim_keys(
         # Resizing replaces the focused chart; the focus stays on the charts, not the filter
         await pilot.press("C")
         assert app.focused is grid.charts[0]
+        # A filter that matches nothing says so; reopening the filter selects its text
+        await pilot.press("slash", "z", "enter")
+        assert 'No metrics match "z" (2 in the shown runs)' in _text(app, "#metrics Placeholder")
+        await pilot.press("slash", "backspace", "enter")
+        assert not app.query_one("#metrics Placeholder").has_class("-shown")
 
         # The overview scrolls with vim keys once it is taller than the terminal
         await pilot.resize_terminal(SIZE[0], 12)
         await pilot.press("shift+tab", "j", "j")
         assert app.query_one(ScrollPane).scroll_y == 2
+        assert "[3-" in _header(app)
+        # Only the metric charts use the x-axis
+        assert "[x:" not in _text(app, "#status-left")
         await pilot.resize_terminal(*SIZE)
 
         await pilot.press("tab", "tab")
@@ -114,6 +127,16 @@ async def test_views_and_vim_keys(
         await pilot.press("left_square_bracket")
         assert not app.query_one("#runs-pane").display
     assert _snapshot(tmp_path) == before
+
+
+def test_long_overview_values_wrap_in_their_column() -> None:
+    header, grid, _ = _section("Run", {"argv": "word " * 30})
+    assert isinstance(grid, Table)
+    console = Console(width=60, file=io.StringIO(), record=True)
+    console.print(grid)
+    lines = console.export_text().splitlines()
+    assert len(lines) > 1
+    assert all(line.startswith(" " * len("argv  ")) for line in lines[1:])
 
 
 def test_long_overview_keys_keep_both_ends() -> None:

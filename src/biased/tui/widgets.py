@@ -41,10 +41,10 @@ MAX_GRID = 6
 KEY_NAMES = {"question_mark": "?", "slash": "/", "escape": "esc", "left_square_bracket": "["}
 
 # Descriptions shared by every pane, so the help lists their keys once
-DOWN_UP = "Down/up"
-TOP_BOTTOM = "Top/bottom"
+DOWN_UP = "Down/up: next run, chart or line"
+TOP_BOTTOM = "First/last run, or top/bottom of the pane"
 PAGE_DOWN_UP = "Page down/up"
-NEXT_PREVIOUS = "Next/previous page"
+NEXT_PREVIOUS = "Next/previous chart page; in Logs, next/previous rank"
 
 
 def run_colour(position: int) -> str:
@@ -99,7 +99,7 @@ class RunsTable(DataTable[Text]):
         Binding("G", "last", TOP_BOTTOM),
         Binding("ctrl+d", "page_down", PAGE_DOWN_UP),
         Binding("ctrl+u", "page_up", PAGE_DOWN_UP),
-        Binding("enter", "app.focus_main", "Open the view"),
+        Binding("enter", "app.focus_main", "Move the focus from the runs into the view"),
     ]
 
     cells: Cells | None = None
@@ -178,8 +178,8 @@ class ChartGrid(Grid):
     ChartGrid { height: 1fr; grid-gutter: 1 2; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("h", "move(0, -1)", "Left/right"),
-        Binding("l", "move(0, 1)", "Left/right"),
+        Binding("h", "move(0, -1)", "Chart to the left/right"),
+        Binding("l", "move(0, 1)", "Chart to the left/right"),
         Binding("j", "move(1, 0)", DOWN_UP),
         Binding("k", "move(-1, 0)", DOWN_UP),
         Binding("n", "page(1)", NEXT_PREVIOUS),
@@ -302,6 +302,12 @@ class ScrollPane(VerticalScroll):
     ]
 
 
+class Placeholder(Static):
+    """Why a view shows nothing; it takes the focus so the view keeps it."""
+
+    can_focus = True
+
+
 class HelpScreen(ModalScreen[None]):
     """The key bindings in sections; ``?``, ``q`` or ``esc`` closes it.
 
@@ -314,7 +320,7 @@ class HelpScreen(ModalScreen[None]):
     DEFAULT_CSS = """
     HelpScreen { align: center middle; }
     HelpScreen > VerticalScroll {
-        width: auto; height: auto; max-height: 80%;
+        width: auto; max-width: 90%; height: auto; max-height: 90%;
         border: round $border-blurred; padding: 1 2; background: $surface;
     }
     HelpScreen Static { width: auto; }

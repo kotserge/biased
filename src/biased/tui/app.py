@@ -63,6 +63,10 @@ def terminal_theme(environ: Mapping[str, str]) -> str:
     return "ansi-light" if background in LIGHT_BACKGROUNDS else "ansi-dark"
 
 
+VIEW_KEYS = "Next/previous view: " + ", ".join(view.title for view in VIEWS)
+THEME_KEYS = "Next theme: terminal dark/light, then Textual dark/light"
+
+
 class Explorer(App[None]):
     """Browse the runs under ``root``.
 
@@ -88,21 +92,21 @@ class Explorer(App[None]):
     #status-right {{ width: auto; padding-right: 2; }}
     """
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("question_mark", "help", "Help"),
+        Binding("question_mark", "help", "Show or close this help"),
         Binding("q", "quit", "Quit"),
-        Binding("tab", "cycle_view(1)", "Next/previous view", priority=True),
-        Binding("shift+tab", "cycle_view(-1)", "Next/previous view", priority=True),
-        Binding("escape", "escape", "Back"),
-        Binding("slash", "filter", "Filter"),
-        Binding("space", "toggle_select", "Select run"),
-        Binding("u", "clear_selection", "Deselect all"),
-        Binding("x", "cycle_axis", "Next x-axis"),
-        Binding("left_square_bracket", "toggle_runs", "Toggle runs"),
-        Binding("t", "cycle_theme", "Next theme"),
-        Binding("c", "resize(0, 1)", "More/fewer columns"),
-        Binding("C", "resize(0, -1)", "More/fewer columns"),
-        Binding("r", "resize(1, 0)", "More/fewer rows"),
-        Binding("R", "resize(-1, 0)", "More/fewer rows"),
+        Binding("tab", "cycle_view(1)", VIEW_KEYS, priority=True),
+        Binding("shift+tab", "cycle_view(-1)", VIEW_KEYS, priority=True),
+        Binding("escape", "escape", "Close the filter, or move the focus back to the runs"),
+        Binding("slash", "filter", "Filter the runs, or the charts of the open view"),
+        Binding("space", "toggle_select", "Select the run to overlay it in the charts"),
+        Binding("u", "clear_selection", "Deselect all runs"),
+        Binding("x", "cycle_axis", "Next x-axis: step, time, then any rising metric"),
+        Binding("left_square_bracket", "toggle_runs", "Show or hide the run list"),
+        Binding("t", "cycle_theme", THEME_KEYS),
+        Binding("c", "resize(0, 1)", "More/fewer chart columns"),
+        Binding("C", "resize(0, -1)", "More/fewer chart columns"),
+        Binding("r", "resize(1, 0)", "More/fewer chart rows"),
+        Binding("R", "resize(-1, 0)", "More/fewer chart rows"),
     ]
 
     def __init__(self, root: Path) -> None:
@@ -154,6 +158,8 @@ class Explorer(App[None]):
         self.index.refresh()
         self._fill_table()
         table.focus()
+        for pane in (*self.query(ScrollPane), *self.query(LogView)):
+            self.watch(pane, "scroll_y", self._update_header, init=False)
         self.set_interval(POLL_INTERVAL, self.poll)
 
     def on_resize(self, event: Resize) -> None:
@@ -405,8 +411,9 @@ class Explorer(App[None]):
         for view in VIEWS:
             header.append(view.title, style="bold" if view.title.lower() == current else "dim")
             header.append("  ")
-        if self.view.info:
-            header.append(f"[{self.view.info}]", style="dim")
+        for part in (self.view.info, self.view.position()):
+            if part:
+                header.append(f"[{part}]  ", style="dim")
         self.query_one("#main-header", Static).update(header)
 
     def _update_status(self) -> None:
@@ -417,7 +424,8 @@ class Explorer(App[None]):
         view_filter = self.view.filter.value if self.view.filter else ""
         if view_filter:
             parts.append(Text(f'{self.view.title.lower()}: "{view_filter}"'))
-        parts.append(Text(f"[x: {self.axis}]"))
+        if self.view.uses_axis:
+            parts.append(Text(f"[x: {self.axis}]"))
         entry = self.index.entries.get(self.highlighted or "")
         if entry is not None:
             state = entry.state()
