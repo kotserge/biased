@@ -3,6 +3,7 @@
 Output of C extensions and subprocesses goes through the same descriptors, so it is captured too.
 """
 
+import contextlib
 import logging
 import os
 import sys
@@ -54,10 +55,9 @@ class Capture:
     def _copy(self, source: int, terminal: int) -> None:
         """Copy ``source`` to ``terminal`` and the log until every writer closed it."""
         while chunk := os.read(source, CHUNK_BYTES):
-            try:
+            # The terminal may have gone away; the log still gets the output
+            with contextlib.suppress(OSError):
                 os.write(terminal, chunk)
-            except OSError:
-                pass  # the terminal went away; the log still gets the output
             with self._lock:
                 if self._file is not None:
                     self._file.write(chunk)
@@ -92,7 +92,6 @@ class Capture:
 
 def _flush_python_streams() -> None:
     for stream in (sys.stdout, sys.stderr):
-        try:
+        # Replaced or closed by the caller
+        with contextlib.suppress(AttributeError, ValueError, OSError):
             stream.flush()
-        except (AttributeError, ValueError, OSError):
-            pass  # replaced or closed by the caller

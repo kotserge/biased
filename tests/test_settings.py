@@ -30,7 +30,7 @@ def test_shadow_replaces_values_and_rejects_unknown_keys() -> None:
         "a": {"x": 1, "y": 3},
         "free": {"k": "v"},
     }
-    with pytest.raises(KeyError, match="unknown setting: a.z"):
+    with pytest.raises(KeyError, match=r"unknown setting: a\.z"):
         settings.shadow(defaults, {"a": {"z": 0}})
     with pytest.raises(TypeError, match="setting a"):
         settings.shadow(defaults, {"a": 1})
@@ -39,7 +39,7 @@ def test_shadow_replaces_values_and_rejects_unknown_keys() -> None:
 def test_build_converts_and_checks_types() -> None:
     built = settings.build(Outer, {"rate": 2, "inner": {"size": [3, 3]}}, "t")
     assert built == Outer(2.0, Inner((3, 3)))
-    with pytest.raises(TypeError, match="t.rate"):
+    with pytest.raises(TypeError, match=r"t\.rate"):
         settings.build(Outer, {"rate": "fast", "inner": {"size": []}}, "t")
     with pytest.raises(KeyError, match="missing settings in t"):
         settings.build(Outer, {"rate": 1.0}, "t")

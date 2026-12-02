@@ -36,7 +36,7 @@ class Toy(LightningModule):
 
 
 def _fit(root: Path, steps: int, run_id: str | None = None, parents: Sequence[str] = ()) -> str:
-    with start(root, id=run_id, config={"steps": steps}, parents=parents) as session:
+    with start(root, run_id=run_id, config={"steps": steps}, parents=parents) as session:
         trainer = Trainer(
             max_steps=steps,
             logger=session.logger,

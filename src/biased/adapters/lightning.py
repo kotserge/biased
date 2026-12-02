@@ -5,7 +5,7 @@ stored at step ``k`` matches the records up to ``k``; Lightning itself logs at `
 
 Examples
 --------
->>> with biased.adapters.lightning.start(root, id=run_id, config=config) as session:
+>>> with biased.adapters.lightning.start(root, run_id=run_id, config=config) as session:
 ...     trainer = Trainer(logger=session.logger, callbacks=[session.checkpoint(every=1000)])
 ...     trainer.fit(module, ckpt_path=session.resume_checkpoint)
 """
@@ -144,7 +144,7 @@ class Session:
 def start(
     root: str | os.PathLike[str] | None = None,
     *,
-    id: str | None = None,
+    run_id: str | None = None,
     kind: str = "train",
     config: Mapping[str, Any] | None = None,
     parents: Sequence[str | Parent] = (),
@@ -153,12 +153,12 @@ def start(
     tags: Sequence[str] = (),
     directions: Mapping[str, str] | None = None,
 ) -> Iterator[Session]:
-    """Open a run for a Lightning entry point, resuming it when ``id`` exists.
+    """Open a run for a Lightning entry point, resuming it when ``run_id`` exists.
 
     Parameters
     ----------
-    root, id, kind, config, group, tags, directions
-        As for :class:`~biased.write.run.Run`; ``id`` also comes from ``$BIASED_RUN_ID``.
+    root, run_id, kind, config, group, tags, directions
+        As for :class:`~biased.write.run.Run`, ``run_id`` from the environment included.
     parents : Sequence[str | Parent]
         Parent run ids, or :class:`~biased.core.schema.Parent` to name the file to load; a bare
         id loads the parent's latest checkpoint.
@@ -173,13 +173,13 @@ def start(
     """
     rank, local_rank = _ranks()
     root_path = root_dir(root)
-    run_id = id or os.environ.get(layout().run_id_env)
+    run_id = run_id or os.environ.get(layout().run_id_env)
     resume = resume_point(root_path, run_id, path=resume_from, kind=CHECKPOINT)
     resolved = resolve_parents(root_path, parents, kind=CHECKPOINT)
 
     run = Run(
         root_path,
-        id=run_id,
+        run_id=run_id,
         kind=kind,
         parents=resolved,
         group=group,

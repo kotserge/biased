@@ -65,10 +65,10 @@ class Run:
     Parameters
     ----------
     root : str | os.PathLike[str] | None
-        The directory of run directories; ``None`` means ``$BIASED_ROOT``, else ``./runs``.
-    id : str | None
-        The run to create or resume; ``None`` means ``$BIASED_RUN_ID``, else a new id. A rank
-        other than 0 must get its id from one of the two.
+        The directory of run directories; ``None`` as for :func:`~biased.core.layout.root_dir`.
+    run_id : str | None
+        The run to create or resume; ``None`` reads the ``[layout]`` ``run_id_env`` variable,
+        else takes a new id. A rank other than 0 must get its id from one of the two.
     kind, parents, group, tags, directions
         Fixed when the run is created and ignored on resume. ``directions`` maps metric names to
         ``"min"`` or ``"max"``, which decides their best value in the summary.
@@ -90,7 +90,7 @@ class Run:
         self,
         root: str | os.PathLike[str] | None = None,
         *,
-        id: str | None = None,
+        run_id: str | None = None,
         kind: str = "train",
         parents: Sequence[Parent] = (),
         group: str = "",
@@ -103,9 +103,9 @@ class Run:
     ) -> None:
         self.rank = _env_rank("RANK") if rank is None else rank
         self.local_rank = _env_rank("LOCAL_RANK") if local_rank is None else local_rank
-        resolved = id or os.environ.get(layout().run_id_env)
+        resolved = run_id or os.environ.get(layout().run_id_env)
         if resolved is None and self.rank != 0:
-            raise ValueError(f"rank {self.rank} needs a run id (id= or ${layout().run_id_env})")
+            raise ValueError(f"rank {self.rank} needs a run id (run_id= or ${layout().run_id_env})")
         self.id: str = resolved or new_id()
         self.dir = root_dir(root) / self.id
         self.layout = RunLayout(self.dir)

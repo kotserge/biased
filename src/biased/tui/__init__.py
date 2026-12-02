@@ -1,4 +1,4 @@
-"""The terminal explorer (``biased[tui]``); only :mod:`biased.tui.app` imports Textual."""
+"""The terminal explorer (``biased[tui]``); importing this package does not import Textual."""
 
 from pathlib import Path
 

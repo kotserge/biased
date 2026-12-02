@@ -1,15 +1,14 @@
-"""Stage v0: the toy script's runs, read back through files and the read API."""
+"""The toy script's runs, read back through files and the read API."""
 
 import json
 import os
 import signal
-import subprocess
-import sys
 import time
 from pathlib import Path
 
 import pytest
 import yaml
+from toyrun import WAIT, start_toy, wait_for_line
 
 import biased
 from biased.cli import main as cli_main
@@ -17,31 +16,10 @@ from biased.core.ids import host_name
 from biased.core.rules import heartbeat_timeout, resolve_state
 from biased.write.system import Sampler
 
-TOY = Path(__file__).with_name("toy.py")
-# Seconds to wait for a toy run to reach a state
-WAIT = 20.0
-
-
-def _toy(root: Path, run_id: str, steps: int, mode: str, *extra: str) -> subprocess.Popen[str]:
-    return subprocess.Popen(
-        [sys.executable, str(TOY), str(root), run_id, str(steps), mode, *extra],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-
-
-def _wait_for_line(process: subprocess.Popen[str], text: str) -> None:
-    assert process.stdout is not None
-    for line in process.stdout:
-        if text in line:
-            return
-    raise AssertionError(f"process ended without printing {text!r}")
-
 
 def test_finished_run_is_plain_files(tmp_path: Path) -> None:
     run_id = biased.new_id()
-    assert _toy(tmp_path, run_id, 12, "finish").wait() == 0
+    assert start_toy(tmp_path, run_id, 12, "finish").wait() == 0
 
     directory = tmp_path / run_id
     for path in directory.rglob("*.json"):
@@ -63,7 +41,7 @@ def test_finished_run_is_plain_files(tmp_path: Path) -> None:
 
 def test_exception_is_failed_with_traceback(tmp_path: Path) -> None:
     run_id = biased.new_id()
-    assert _toy(tmp_path, run_id, 3, "raise").wait() != 0
+    assert start_toy(tmp_path, run_id, 3, "raise").wait() != 0
 
     run = biased.load(run_id, tmp_path)
     assert run.state is biased.State.FAILED
@@ -74,8 +52,8 @@ def test_exception_is_failed_with_traceback(tmp_path: Path) -> None:
 
 def test_sigterm_is_interrupted(tmp_path: Path) -> None:
     run_id = biased.new_id()
-    process = _toy(tmp_path, run_id, 3, "hang")
-    _wait_for_line(process, "hanging")
+    process = start_toy(tmp_path, run_id, 3, "hang")
+    wait_for_line(process, "hanging")
     process.send_signal(signal.SIGTERM)
     assert process.wait(WAIT) == 128 + signal.SIGTERM
 
@@ -87,8 +65,8 @@ def test_sigterm_is_interrupted(tmp_path: Path) -> None:
 
 def test_sigkill_is_dead_after_the_heartbeat_timeout(tmp_path: Path) -> None:
     run_id = biased.new_id()
-    process = _toy(tmp_path, run_id, 3, "hang")
-    _wait_for_line(process, "hanging")
+    process = start_toy(tmp_path, run_id, 3, "hang")
+    wait_for_line(process, "hanging")
     process.kill()
     process.wait(WAIT)
 
@@ -101,8 +79,8 @@ def test_sigkill_is_dead_after_the_heartbeat_timeout(tmp_path: Path) -> None:
 
 def test_resume_hides_records_after_the_checkpoint(tmp_path: Path) -> None:
     run_id = biased.new_id()
-    first = _toy(tmp_path, run_id, 13, "hang")
-    _wait_for_line(first, "hanging")
+    first = start_toy(tmp_path, run_id, 13, "hang")
+    wait_for_line(first, "hanging")
     # Kill only once the flush thread wrote all 13 steps, past the checkpoint at 10
     deadline = time.monotonic() + WAIT
     while len(biased.load(run_id, tmp_path).metric_records()) < 13:
@@ -111,7 +89,7 @@ def test_resume_hides_records_after_the_checkpoint(tmp_path: Path) -> None:
     first.kill()
     first.wait(WAIT)
 
-    assert _toy(tmp_path, run_id, 15, "finish", "resume").wait() == 0
+    assert start_toy(tmp_path, run_id, 15, "finish", "resume").wait() == 0
 
     run = biased.load(run_id, tmp_path)
     metrics = run.metrics()
@@ -126,7 +104,7 @@ def test_resume_hides_records_after_the_checkpoint(tmp_path: Path) -> None:
 
 def test_parallel_runs_do_not_interfere(tmp_path: Path) -> None:
     ids = [biased.new_id() for _ in range(2)]
-    processes = [_toy(tmp_path, run_id, 40, "finish") for run_id in ids]
+    processes = [start_toy(tmp_path, run_id, 40, "finish") for run_id in ids]
     assert [process.wait(WAIT) for process in processes] == [0, 0]
 
     table = biased.runs(tmp_path)
@@ -145,7 +123,7 @@ def test_step_below_the_last_fails(tmp_path: Path) -> None:
 
 def test_cli_lists_and_shows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     run_id = biased.new_id()
-    assert _toy(tmp_path, run_id, 5, "finish").wait() == 0
+    assert start_toy(tmp_path, run_id, 5, "finish").wait() == 0
 
     cli_main(["ls", "--root", str(tmp_path)])
     assert run_id in capsys.readouterr().out

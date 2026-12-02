@@ -160,15 +160,15 @@ class StoredRun:
         return self.layout.log_files()
 
 
-def load(id: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
-    """The run ``id`` under ``root``.
+def load(run_id: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
+    """The run ``run_id`` under ``root``.
 
     Raises
     ------
     FileNotFoundError
         When the run does not exist.
     """
-    return StoredRun(root_dir(root) / id)
+    return StoredRun(root_dir(root) / run_id)
 
 
 def find(text: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
@@ -185,12 +185,12 @@ def find(text: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
     return StoredRun(matches[0])
 
 
-def children(id: str, root: str | os.PathLike[str] | None = None) -> list[str]:
-    """The ids of the runs that name ``id`` as a parent."""
+def children(run_id: str, root: str | os.PathLike[str] | None = None) -> list[str]:
+    """The ids of the runs that name ``run_id`` as a parent."""
     found = []
     for path in run_dirs(root):
         meta = read_meta(RunLayout(path))
-        if meta is not None and names_parent(meta, id):
+        if meta is not None and names_parent(meta, run_id):
             found.append(meta["id"])
     return found
 

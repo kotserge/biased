@@ -34,6 +34,7 @@ dev = [
     "torch>=2.4",
     "textual>=0.80",
     "textual-plotext>=1.0",
+    "import-linter>=2.17",
 ]
 
 [tool.uv.sources]
@@ -54,8 +55,9 @@ pythonpath = ["tests"]
 line-length = 100
 
 [tool.ruff.lint]
-# pycodestyle, pyflakes, isort, pyupgrade, bugbear, pydocstyle, flake8-annotations
-select = ["E", "F", "I", "UP", "B", "D", "ANN"]
+# pycodestyle, pyflakes, isort, pyupgrade, bugbear, pydocstyle, flake8-annotations, builtins,
+# simplify, ruff
+select = ["E", "F", "I", "UP", "B", "D", "ANN", "A", "SIM", "RUF"]
 # D105/D107: documented by the class; D401: noun-phrase summaries; ANN401: Any at boundaries
 ignore = ["D105", "D107", "D401", "ANN401"]
 
@@ -72,3 +74,16 @@ venv = ".venv"
 typeCheckingMode = "standard"
 include = ["src", "tests"]
 reportMissingTypeStubs = false
+
+[tool.importlinter]
+root_package = "biased"
+
+[[tool.importlinter.contracts]]
+name = "Entry points over readers and writers over the core format"
+type = "layers"
+layers = [
+    "biased.cli",
+    "biased.tui | biased.adapters",
+    "biased.read | biased.write",
+    "biased.core",
+]

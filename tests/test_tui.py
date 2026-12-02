@@ -1,4 +1,4 @@
-"""Stage v2: the explorer over toy runs, driven by Textual's pilot."""
+"""The explorer over toy runs, driven by Textual's pilot."""
 
 import io
 import json
@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 from rich.table import Table
-from test_run import WAIT, _toy, _wait_for_line
 from textual.widgets import Static
+from toyrun import WAIT, start_toy, wait_for_line
 
 import biased
 from biased.core import settings
@@ -43,7 +43,7 @@ def _snapshot(root: Path) -> dict[str, tuple[int, int]]:
 def two_runs(tmp_path: Path) -> list[str]:
     ids = [biased.new_id(), biased.new_id()]
     for run_id, steps in zip(ids, (12, 20), strict=True):
-        assert _toy(tmp_path, run_id, steps, "finish").wait(WAIT) == 0
+        assert start_toy(tmp_path, run_id, steps, "finish").wait(WAIT) == 0
     return ids
 
 
@@ -139,7 +139,7 @@ async def test_views_and_vim_keys(
 
 
 def test_long_overview_values_wrap_in_their_column() -> None:
-    header, grid, _ = section("Run", {"argv": "word " * 30})
+    _, grid, _ = section("Run", {"argv": "word " * 30})
     assert isinstance(grid, Table)
     console = Console(width=60, file=io.StringIO(), record=True)
     console.print(grid)
@@ -172,8 +172,8 @@ async def test_live_run_updates_and_dies(tmp_path: Path) -> None:
         assert app.query_one(RunsTable).row_count == 0
 
         run_id = biased.new_id()
-        process = _toy(tmp_path, run_id, 13, "hang")
-        _wait_for_line(process, "hanging")
+        process = start_toy(tmp_path, run_id, 13, "hang")
+        wait_for_line(process, "hanging")
         # The flush thread writes within its interval
         deadline = time.monotonic() + WAIT
         while len(biased.load(run_id, tmp_path).metric_records()) < 13:
@@ -189,14 +189,14 @@ async def test_live_run_updates_and_dies(tmp_path: Path) -> None:
         # A resume from the checkpoint at 10 redraws without the superseded steps
         process.kill()
         process.wait(WAIT)
-        assert _toy(tmp_path, run_id, 11, "finish", "resume").wait(WAIT) == 0
+        assert start_toy(tmp_path, run_id, 11, "finish", "resume").wait(WAIT) == 0
         app.poll()
         assert [r["step"] for r in app.streams[run_id].visible()] == list(range(1, 12))
 
         # SIGKILL leaves a stale heartbeat
         second = biased.new_id()
-        process = _toy(tmp_path, second, 3, "hang")
-        _wait_for_line(process, "hanging")
+        process = start_toy(tmp_path, second, 3, "hang")
+        wait_for_line(process, "hanging")
         process.kill()
         process.wait(WAIT)
         time.sleep(1.5)

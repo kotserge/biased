@@ -22,7 +22,7 @@ def main() -> None:
 
     config = {"lr": 1e-3, "model": {"width": 8, "depth": 2}}
     with biased.Run(
-        root, id=run_id, config=config, directions={"loss": "min"}, resumed_from=start
+        root, run_id=run_id, config=config, directions={"loss": "min"}, resumed_from=start
     ) as run:
         print(f"segment {run.segment} from step {start}", flush=True)
         # A step counts completed updates, so a checkpoint at step k matches the records <= k
