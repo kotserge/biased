@@ -6,13 +6,14 @@ from pathlib import Path
 
 import pytest
 from test_run import WAIT, _toy, _wait_for_line
-from textual.widgets import DataTable, Log, Static, TabbedContent
-from textual_plotext import PlotextPlot
+from textual.widgets import Static
 
 import biased
 from biased import format as fmt
-from biased.tui.app import Explorer
+from biased.tui.app import SELECTED, Explorer, terminal_theme
 from biased.tui.data import Index, as_terminal_shows
+from biased.tui.views import MetricsView, OverviewView, SystemView, shorten
+from biased.tui.widgets import ChartGrid, HelpScreen, LogView, RunsTable, ScrollPane
 
 SIZE = (180, 50)
 
@@ -33,52 +34,110 @@ def two_runs(tmp_path: Path) -> list[str]:
     return ids
 
 
-async def test_views_and_keys(tmp_path: Path, two_runs: list[str]) -> None:
+def _header(app: Explorer) -> str:
+    return _text(app, "#main-header")
+
+
+async def test_views_and_vim_keys(
+    tmp_path: Path, two_runs: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("COLORFGBG", raising=False)
     before = _snapshot(tmp_path)
     app = Explorer(tmp_path)
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
-        table = app.query_one("#runs", DataTable)
+        table = app.query_one(RunsTable)
         assert table.row_count == 2
-        # The newest run is listed first and highlighted
+        # The newest run is listed first and highlighted; the overview opens first
         assert app.highlighted == two_runs[1]
-        assert "metrics 1-2 of 2" in _text(app, "#metrics-info")
+        assert isinstance(app.view, OverviewView)
+        assert two_runs[1] in _text(app, "#overview-text")
 
-        await pilot.press("space", "down", "space")
+        await pilot.press("tab")
+        assert isinstance(app.view, MetricsView)
+        assert "[1-2 of 2]" in _header(app)
+        await pilot.press("space", "j", "space")
+        # The rows the cursor moved between are restyled before they are redrawn
+        state = [
+            table.get_row(run_id)[3].get_style_at_offset(app.console, 1) for run_id in two_runs
+        ]
+        assert [style.dim for style in state] == [False, True]
         assert app.selected == [two_runs[1], two_runs[0]]
-        assert "runs: 2" in _text(app, "#metrics-info")
-        await pilot.press("x")
-        assert app.axis == "time"
-        await pilot.press("x")
+        assert app.highlighted == two_runs[0]
+        await pilot.press("x", "x")
         assert app.axis == "epoch"
 
-        await pilot.press("plus", "right_square_bracket")
-        assert len(app.query_one("#metric-grid").query(PlotextPlot)) == 9
+        await pilot.press("c", "r")
+        grid = app.query_one("#metrics ChartGrid", ChartGrid)
+        assert len(grid.charts) == 16
 
-        await pilot.press("f", *"loss", "enter")
-        assert "metrics 1-1 of 1" in _text(app, "#metrics-info")
+        # Two metrics in a 4x4 grid: right moves, down meets an empty slot and stays
+        await pilot.press("enter", "l", "j")
+        assert app.focused is grid.charts[1]
+        await pilot.press("slash", *"loss", "enter")
+        assert "[1-1 of 1 filtered from 2 total]" in _header(app)
+        # Resizing replaces the focused chart; the focus stays on the charts, not the filter
+        await pilot.press("C")
+        assert app.focused is grid.charts[0]
 
-        await pilot.press("2")
-        assert app.query_one("#views", TabbedContent).active == "system"
-        assert "of 3" in _text(app, "#system-info")
+        # The overview scrolls with vim keys once it is taller than the terminal
+        await pilot.resize_terminal(SIZE[0], 12)
+        await pilot.press("shift+tab", "j", "j")
+        assert app.query_one(ScrollPane).scroll_y == 2
+        await pilot.resize_terminal(*SIZE)
 
-        await pilot.press("3")
+        await pilot.press("tab", "tab")
+        assert isinstance(app.view, SystemView)
+        assert "of 3]" in _header(app)
+        await pilot.press("tab")
         await pilot.pause()
-        log = app.query_one("#log", Log)
+        log = app.query_one(LogView)
         assert any("biased start" in line and "segment 0" in line for line in log.lines)
+        await pilot.press("tab")
+        assert isinstance(app.view, OverviewView)
 
-        await pilot.press("4")
-        assert two_runs[0] in _text(app, "#overview-text")
+        await pilot.press("question_mark")
+        assert isinstance(app.screen, HelpScreen)
+        assert {"c/C", "j/k", "tab/shift+tab"} <= {
+            keys for _, rows in app.screen.sections for keys, _ in rows
+        }
+        await pilot.press("question_mark")
+        assert not isinstance(app.screen, HelpScreen)
 
-        await pilot.press("slash", *two_runs[1][-6:], "enter")
+        assert app.theme == "ansi-dark"
+        await pilot.press("t")
+        assert app.theme == "ansi-light"
+        assert [str(table.get_row(run_id)[0]).strip() for run_id in two_runs] == [SELECTED] * 2
+
+        await pilot.press("escape", "slash", *two_runs[1][-6:], "enter")
         assert table.row_count == 1
+        await pilot.press("left_square_bracket")
+        assert not app.query_one("#runs-pane").display
     assert _snapshot(tmp_path) == before
+
+
+def test_long_overview_keys_keep_both_ends() -> None:
+    assert shorten("optimizer.scheduler.warmup_steps", 40) == "optimizer.scheduler.warmup_steps"
+    assert shorten("optimizer.optimizer.lr", 15) == "optimi...zer.lr"
+
+
+def test_the_theme_follows_the_terminal_background() -> None:
+    assert terminal_theme({}) == "ansi-dark"
+    assert terminal_theme({"COLORFGBG": "0;15"}) == "ansi-light"
+    assert terminal_theme({"COLORFGBG": "15;default;0"}) == "ansi-dark"
+
+
+async def test_narrow_terminals_hide_the_runs(tmp_path: Path) -> None:
+    app = Explorer(tmp_path)
+    async with app.run_test(size=(80, 30)) as pilot:
+        await pilot.pause()
+        assert not app.query_one("#runs-pane").display
 
 
 async def test_live_run_updates_and_dies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     app = Explorer(tmp_path)
     async with app.run_test(size=SIZE) as pilot:
-        assert app.query_one("#runs", DataTable).row_count == 0
+        assert app.query_one(RunsTable).row_count == 0
 
         run_id = biased.new_id()
         process = _toy(tmp_path, run_id, 13, "hang")
@@ -91,6 +150,8 @@ async def test_live_run_updates_and_dies(tmp_path: Path, monkeypatch: pytest.Mon
         app.poll()
         await pilot.pause()
         assert app.highlighted == run_id
+        # The poll after the run appears reads the highlighted run's streams
+        app.poll()
         assert app.streams[run_id].visible()[-1]["step"] == 13
 
         # A resume from the checkpoint at 10 redraws without the superseded steps
@@ -110,8 +171,8 @@ async def test_live_run_updates_and_dies(tmp_path: Path, monkeypatch: pytest.Mon
         time.sleep(1.0)
         app.poll()
         await pilot.pause()
-        table = app.query_one("#runs", DataTable)
-        assert str(table.get_row(second)[2]) == "dead"
+        table = app.query_one(RunsTable)
+        assert str(table.get_row(second)[3]).strip() == "dead"
 
 
 def _fake_runs(root: Path, count: int) -> None:
@@ -135,7 +196,7 @@ async def test_a_thousand_runs_open_within_a_second(tmp_path: Path) -> None:
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
         elapsed = time.perf_counter() - start
-        assert app.query_one("#runs", DataTable).row_count == 1000
+        assert app.query_one(RunsTable).row_count == 1000
     assert elapsed < 1.0, elapsed
 
 

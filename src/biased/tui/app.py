@@ -1,45 +1,66 @@
-"""The Textual app: a run panel on the left, one view of the highlighted run on the right.
+"""The Textual app: the run list on the left, one view of the main pane on the right.
 
-Polls the files it shows every :data:`POLL_INTERVAL` seconds and writes nothing.
+``tab`` cycles the views of :data:`~biased.tui.views.VIEWS`; ``?`` lists every key. Polls the
+files it shows every :data:`POLL_INTERVAL` seconds and writes nothing.
 """
 
-import math
+import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import ClassVar
 
-import yaml
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
-from textual.widgets import DataTable, Footer, Input, Log, Static, TabbedContent, TabPane
-from textual_plotext import PlotextPlot
+from textual.containers import Horizontal, Vertical
+from textual.events import Resize
+from textual.widget import Widget
+from textual.widgets import ContentSwitcher, Input, Static
 
 from biased import format as fmt
-from biased.read import StoredRun, describe, log_files
-from biased.tui.data import (
-    LOG_TAIL_BYTES,
-    STEP,
-    Index,
-    Streams,
-    as_terminal_shows,
-    label_markers,
+from biased.format import State
+from biased.tui.data import STEP, Index, Streams
+from biased.tui.views import VIEWS, Context, LogsView, View
+from biased.tui.widgets import (
+    ChartGrid,
+    HelpScreen,
+    LogView,
+    RunsTable,
+    ScrollPane,
+    help_rows,
+    run_colour,
 )
 
 POLL_INTERVAL = 2.0
 # Runs table rows are rebuilt at least every this many polls, to update ages
 REBUILD_EVERY = 15
-# Points per line; longer series are thinned evenly before plotting
-MAX_POINTS = 2000
-VIEWS = ("metrics", "system", "logs", "overview")
 SHORT_ID = 8
-# Run panel columns and their widths; fixed widths spare measuring every cell
-COLUMNS = ((" ", 1), ("kind", 9), ("state", 11), ("age", 4), ("group", 14), ("id", SHORT_ID))
+# Run list columns and widths; fixed widths spare measuring every cell
+COLUMNS = (("", 1), ("id", SHORT_ID), ("kind", 8), ("state", 11), ("age", 4))
+# Spaces on each side of a text cell, and after the mark; the table's own cell padding is 0
+GAP = 1
+RUNS_WIDTH = 50
+# Columns kept for the main pane before the run list is hidden
+MIN_MAIN_WIDTH = 40
+STATE_STYLES = {
+    State.RUNNING: "bold green",
+    State.FINISHED: "dim",
+    State.FAILED: "bold red",
+    State.INTERRUPTED: "yellow",
+    State.DEAD: "red",
+}
+SELECTED, UNSELECTED = "\u25cf", "\u25cb"
+SEPARATOR = " \u2022 "
+# Cycled by `t`; the ansi themes draw with the terminal's own background and colours
+THEMES = ("ansi-dark", "ansi-light", "textual-dark", "textual-light")
+# ANSI background colour numbers of light terminals, as `$COLORFGBG` reports them
+LIGHT_BACKGROUNDS = {"7", "15"}
 
 
-def _thin(xs: list[float], ys: list[float]) -> tuple[list[float], list[float]]:
-    stride = math.ceil(len(xs) / MAX_POINTS) if xs else 1
-    return xs[::stride], ys[::stride]
+def terminal_theme(environ: Mapping[str, str]) -> str:
+    """The ansi theme matching the background ``$COLORFGBG`` reports; dark if it is unset."""
+    background = environ.get("COLORFGBG", "").rpartition(";")[2]
+    return "ansi-light" if background in LIGHT_BACKGROUNDS else "ansi-dark"
 
 
 class Explorer(App[None]):
@@ -52,215 +73,292 @@ class Explorer(App[None]):
     """
 
     TITLE = "biased"
-    CSS = """
-    #left { width: 58; }
-    #views { width: 1fr; }
-    #runs { height: 1fr; }
-    .grid { height: 1fr; grid-size: 2 2; }
-    .info { height: 1; color: $text-muted; }
-    #log { height: 1fr; }
+    CSS = f"""
+    #runs-pane {{ width: {RUNS_WIDTH}; padding: 1 2; border-right: solid $border-blurred; }}
+    #main {{ width: 1fr; padding: 1 2; }}
+    .header {{ height: 1; margin-bottom: 1; }}
+    .filter {{ display: none; border: none; height: 1; padding: 0; background: $panel; }}
+    .filter.-active {{ display: block; }}
+    RunsTable {{ height: 1fr; }}
+    /* Panes still scroll with keys and the mouse wheel */
+    * {{ scrollbar-visibility: hidden; }}
+    ContentSwitcher, View {{ height: 1fr; }}
+    #status {{ dock: bottom; height: 1; background: $panel; }}
+    #status-left {{ width: 1fr; padding-left: 2; }}
+    #status-right {{ width: auto; padding-right: 2; }}
     """
     BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("question_mark", "help", "Help"),
         Binding("q", "quit", "Quit"),
-        Binding("slash", "focus_search", "Search"),
-        Binding("escape", "focus_runs", "Runs", show=False),
-        Binding("space", "toggle_select", "Select"),
-        Binding("c", "clear_selection", "Clear"),
-        Binding("1", "view('metrics')", "Metrics"),
-        Binding("2", "view('system')", "System"),
-        Binding("3", "view('logs')", "Logs"),
-        Binding("4", "view('overview')", "Overview"),
-        Binding("x", "cycle_axis", "X-axis"),
-        Binding("f", "focus_filter", "Filter"),
-        Binding("plus", "resize(0, 1)", "Cols+"),
-        Binding("minus", "resize(0, -1)", "Cols-"),
-        Binding("right_square_bracket", "resize(1, 0)", "Rows+"),
-        Binding("left_square_bracket", "resize(-1, 0)", "Rows-"),
-        Binding("n", "page(1)", "Next"),
-        Binding("p", "page(-1)", "Prev"),
-        Binding("r", "cycle_log", "Rank/host"),
+        Binding("tab", "cycle_view(1)", "Next/previous view", priority=True),
+        Binding("shift+tab", "cycle_view(-1)", "Next/previous view", priority=True),
+        Binding("escape", "escape", "Back"),
+        Binding("slash", "filter", "Filter"),
+        Binding("space", "toggle_select", "Select run"),
+        Binding("u", "clear_selection", "Deselect all"),
+        Binding("x", "cycle_axis", "Next x-axis"),
+        Binding("left_square_bracket", "toggle_runs", "Toggle runs"),
+        Binding("t", "cycle_theme", "Next theme"),
+        Binding("c", "resize(0, 1)", "More/fewer columns"),
+        Binding("C", "resize(0, -1)", "More/fewer columns"),
+        Binding("r", "resize(1, 0)", "More/fewer rows"),
+        Binding("R", "resize(-1, 0)", "More/fewer rows"),
     ]
 
     def __init__(self, root: Path) -> None:
         super().__init__()
+        # Set before the first style pass; a later change restyles every widget
+        self.theme = terminal_theme(os.environ)
         self.root = root
         self.index = Index(root)
         self.streams: dict[str, Streams] = {}
         self.highlighted: str | None = None
         self.selected: list[str] = []
-        self.search = ""
-        self.metric_filter = ""
         self.axis = STEP
-        self.rows, self.cols = 2, 2
-        self.page = 0
-        self.log_choice = 0
-        self._log_tail: fmt.Tail | None = None
+        self.runs_hidden = False
         self._polls = 0
 
     # __ Layout _______
 
     def compose(self) -> ComposeResult:
-        """The run panel, the four views and the key footer."""
+        """The run list, the main pane and the status bar."""
         with Horizontal():
-            with Vertical(id="left"):
-                yield Input(placeholder="search id, kind, group, tags  (/)", id="search")
-                yield DataTable(id="runs", cursor_type="row", zebra_stripes=True)
-            with TabbedContent(id="views", initial="metrics"):
-                with TabPane("Metrics", id="metrics"):
-                    yield Input(placeholder="filter metrics  (f)", id="metric-filter")
-                    yield Static(id="metrics-info", classes="info")
-                    yield Grid(*self._new_plots(), id="metric-grid", classes="grid")
-                with TabPane("System", id="system"):
-                    yield Static(id="system-info", classes="info")
-                    yield Grid(*self._new_plots(), id="system-grid", classes="grid")
-                with TabPane("Logs", id="logs"):
-                    yield Static(id="log-info", classes="info")
-                    yield Log(id="log", max_lines=20000)
-                with TabPane("Overview", id="overview"):
-                    with VerticalScroll():
-                        yield Static(id="overview-text")
-        yield Footer()
+            with Vertical(id="runs-pane"):
+                yield Static(id="runs-header", classes="header")
+                yield Input(placeholder="filter runs", id="runs-filter", classes="filter")
+                # Cell colours (the run marks) show on the cursor bar
+                table = RunsTable(
+                    cursor_type="row",
+                    show_header=False,
+                    cell_padding=0,
+                    cursor_foreground_priority="renderable",
+                    cursor_background_priority="renderable",
+                )
+                table.cells = self._cells
+                yield table
+            with Vertical(id="main"):
+                yield Static(id="main-header", classes="header")
+                with ContentSwitcher(initial=VIEWS[0].title.lower()):
+                    for view in VIEWS:
+                        yield view()
+        with Horizontal(id="status"):
+            yield Static(id="status-left")
+            yield Static(Text("? help", style="dim"), id="status-right")
 
     def on_mount(self) -> None:
         """Read the runs and start polling."""
-        table = self.query_one("#runs", DataTable)
+        table = self.query_one(RunsTable)
         for label, width in COLUMNS:
-            table.add_column(label, width=width)
+            table.add_column(label, width=width + (2 * GAP if label else GAP))
+        self._apply_layout()
         self.index.refresh()
         self._fill_table()
         table.focus()
         self.set_interval(POLL_INTERVAL, self.poll)
 
-    def _new_plots(self) -> list[PlotextPlot]:
-        return [PlotextPlot() for _ in range(self.rows * self.cols)]
+    def on_resize(self, event: Resize) -> None:
+        """Hide the run list on narrow terminals."""
+        self._apply_layout()
 
-    async def _build_grids(self) -> None:
-        for grid in self.query(".grid").results(Grid):
-            await grid.remove_children()
-            grid.styles.grid_size_columns = self.cols
-            grid.styles.grid_size_rows = self.rows
-            await grid.mount_all(self._new_plots())
+    def _apply_layout(self) -> None:
+        squeezed = self.size.width < RUNS_WIDTH + MIN_MAIN_WIDTH
+        self.query_one("#runs-pane").display = not (self.runs_hidden or squeezed)
 
-    # __ Run panel _______
+    @property
+    def view(self) -> View:
+        """The view the main pane shows."""
+        switcher = self.query_one(ContentSwitcher)
+        return switcher.query_one(f"#{switcher.current}", View)
+
+    def _in_runs(self) -> bool:
+        node = self.focused
+        while isinstance(node, Widget):
+            if node.id == "runs-pane":
+                return True
+            node = node.parent
+        return False
+
+    # __ Run list _______
 
     def _fill_table(self) -> None:
-        table = self.query_one("#runs", DataTable)
+        table = self.query_one(RunsTable)
         table.clear()
-        entries = [e for e in self.index.entries.values() if e.matches(self.search)]
+        text = self.query_one("#runs-filter", Input).value
+        entries = [e for e in self.index.entries.values() if e.matches(text)]
         for entry in reversed(entries):
-            meta = entry.meta
-            cells = (
-                "*" if entry.id in self.selected else " ",
-                meta["kind"],
-                str(entry.state()),
-                fmt.age(meta["created"]),
-                meta["group"],
-                entry.id[-SHORT_ID:],
-            )
-            # Text cells skip Rich's markup parsing, the bulk of filling 1000 rows
-            table.add_row(*map(Text, cells), key=entry.id)
+            table.add_row(*self._cells(entry.id, on_cursor=False), key=entry.id)
         if self.highlighted is not None and self.highlighted in table.rows:
             table.move_cursor(row=table.get_row_index(self.highlighted))
+        table.restyle(table.cursor_row)
 
-    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        """Show the highlighted run in the main window."""
+        header = Text("Runs", style="bold")
+        filtered = f" filtered from {len(self.index.entries)} total" if text else ""
+        header.append(f" [{len(entries)}{filtered}]", style="dim")
+        self.query_one("#runs-header", Static).update(header)
+        self._update_status()
+
+    def _colour(self, run_id: str) -> str:
+        return run_colour(self.index.position(run_id))
+
+    def _cells(self, run_id: str, *, on_cursor: bool) -> list[Text]:
+        """The run list cells of ``run_id``; on the cursor row the text is not dimmed."""
+        entry = self.index.entries[run_id]
+        state = entry.state()
+        pad = " " * GAP
+        glyph = SELECTED if run_id in self.selected else UNSELECTED
+        # Some fonts draw the mark wider than a cell; the space after it takes the overdraw
+        mark = Text(glyph + pad, style=self._colour(run_id))
+        texts = [
+            Text(pad + run_id[-SHORT_ID:] + pad),
+            Text(pad + entry.meta["kind"] + pad),
+            Text(pad + str(state) + pad, style=STATE_STYLES[state]),
+            Text(pad + fmt.age(entry.meta["created"]) + pad, style="dim"),
+        ]
+        if on_cursor:
+            # Dim text is hard to read on the cursor bar
+            for text in texts:
+                text.stylize("not dim")
+        return [mark, *texts]
+
+    def _update_row(self, run_id: str | None) -> None:
+        table = self.query_one(RunsTable)
+        if run_id is not None and run_id in table.rows:
+            table.restyle(table.get_row_index(run_id))
+
+    def on_data_table_row_highlighted(self, event: RunsTable.RowHighlighted) -> None:
+        """Show the highlighted run."""
         run_id = event.row_key.value
         if run_id == self.highlighted:
             return
         self.highlighted = run_id
-        self.log_choice = 0
-        self._log_tail = None
+        for view in self.query(View).results(View):
+            view.reset()
         self.redraw()
 
+    # __ Filters _______
+
     def on_input_changed(self, event: Input.Changed) -> None:
-        """Apply the run search or the metric filter as it is typed."""
-        if event.input.id == "search":
-            self.search = event.value
+        """Apply a filter as it is typed."""
+        if event.input.id == "runs-filter":
             self._fill_table()
         else:
-            self.metric_filter = event.value
-            self.page = 0
             self.redraw()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Enter in either input returns to the run panel."""
-        self.action_focus_runs()
+        """Enter applies the filter and returns to its pane."""
+        self._leave_filter(event.input)
 
-    def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
-        """Draw the view that became visible."""
-        self.page = 0
-        self.redraw()
+    def _leave_filter(self, field: Input) -> None:
+        if not field.value:
+            field.remove_class("-active")
+        if field.id == "runs-filter":
+            self.query_one(RunsTable).focus()
+        else:
+            self.view.body().focus()
 
     # __ Actions _______
 
-    def action_focus_search(self) -> None:
-        """Focus the run search."""
-        self.query_one("#search", Input).focus()
+    def action_help(self) -> None:
+        """Show every key, grouped by where it applies."""
+        pane = [*RunsTable.BINDINGS, *ChartGrid.BINDINGS, *LogView.BINDINGS, *ScrollPane.BINDINGS]
+        sections = [("Anywhere", help_rows(self.BINDINGS)), ("Pane", help_rows(pane))]
+        self.push_screen(HelpScreen(sections))
 
-    def action_focus_runs(self) -> None:
-        """Focus the run panel."""
-        self.query_one("#runs", DataTable).focus()
+    def action_cycle_view(self, delta: int) -> None:
+        """Show the next or previous view, keeping the focus where it was."""
+        in_main = not self._in_runs()
+        names = [view.title.lower() for view in VIEWS]
+        switcher = self.query_one(ContentSwitcher)
+        current = names.index(switcher.current) if switcher.current in names else 0
+        switcher.current = names[(current + delta) % len(names)]
+        self.redraw()
+        if in_main:
+            self.action_focus_main()
 
-    def action_focus_filter(self) -> None:
-        """Show the metrics view and focus its filter."""
-        self.query_one("#views", TabbedContent).active = "metrics"
-        self.query_one("#metric-filter", Input).focus()
+    def action_focus_main(self) -> None:
+        """Focus the view in the main pane."""
+        self.view.body().focus()
+
+    def action_escape(self) -> None:
+        """Leave the active filter, else focus the run list."""
+        if isinstance(self.focused, Input):
+            self._leave_filter(self.focused)
+        elif self.query_one("#runs-pane").display:
+            self.query_one(RunsTable).focus()
+
+    def action_filter(self) -> None:
+        """Open the run filter from the runs, else the view's filter."""
+        field = None if self._in_runs() else self.view.filter
+        if field is None:
+            field = self.query_one("#runs-filter", Input)
+        field.add_class("-active")
+        field.focus()
+
+    def action_cycle_theme(self) -> None:
+        """Switch to the next colour theme of :data:`THEMES`."""
+        index = THEMES.index(self.theme) if self.theme in THEMES else -1
+        self.theme = THEMES[(index + 1) % len(THEMES)]
+
+    def action_toggle_runs(self) -> None:
+        """Show or hide the run list."""
+        self.runs_hidden = not self.runs_hidden
+        self._apply_layout()
+        if self.runs_hidden and self._in_runs():
+            self.action_focus_main()
 
     def action_toggle_select(self) -> None:
-        """Add the highlighted run to the overlaid runs, or remove it."""
+        """Overlay the highlighted run in the charts, or stop overlaying it."""
         if self.highlighted is None:
             return
         if self.highlighted in self.selected:
             self.selected.remove(self.highlighted)
         else:
             self.selected.append(self.highlighted)
-        table = self.query_one("#runs", DataTable)
-        mark = "*" if self.highlighted in self.selected else " "
-        table.update_cell(self.highlighted, table.ordered_columns[0].key, mark)
+        self._update_row(self.highlighted)
         self.redraw()
 
     def action_clear_selection(self) -> None:
-        """Overlay no runs but the highlighted one."""
+        """Overlay no run but the highlighted one."""
         self.selected.clear()
         self._fill_table()
         self.redraw()
 
-    def action_view(self, view: str) -> None:
-        """Switch the main window to ``view``."""
-        if view not in VIEWS:
-            raise ValueError(f"unsupported view: {view}")
-        self.query_one("#views", TabbedContent).active = view
-
     def action_cycle_axis(self) -> None:
-        """Plot metrics against the next x-axis."""
+        """Plot metrics against the next x-axis: step, time, then never-decreasing metrics."""
         axes = list(dict.fromkeys(a for run_id in self._shown() for a in self._load(run_id).axes()))
         axes = axes or [STEP]
         self.axis = axes[(axes.index(self.axis) + 1) % len(axes)] if self.axis in axes else STEP
         self.redraw()
 
     async def action_resize(self, rows: int, cols: int) -> None:
-        """Change the chart grid by ``rows`` and ``cols``, each kept in 1..6."""
-        self.rows = min(max(self.rows + rows, 1), 6)
-        self.cols = min(max(self.cols + cols, 1), 6)
-        self.page = 0
-        await self._build_grids()
+        """Change the grid of the view, if it has one."""
+        grid = self.view.grid
+        if grid is None:
+            return
+        in_main = not self._in_runs()
+        await grid.resize(rows, cols)
         self.redraw()
+        # The focused chart was replaced; without this the focus moves on to the filter
+        if in_main:
+            self.action_focus_main()
 
-    def action_page(self, delta: int) -> None:
-        """Show the next or previous page of charts."""
-        self.page = max(self.page + delta, 0)
-        self.redraw()
+    def action_cycle_log(self, delta: int) -> None:
+        """Show the log of the next or previous rank or host."""
+        view = self.view
+        if isinstance(view, LogsView):
+            view.cycle(delta)
+            self.redraw()
 
-    def action_cycle_log(self) -> None:
-        """Show the log of the next rank or host."""
-        self.log_choice += 1
-        self._log_tail = None
-        self.redraw()
+    def on_chart_grid_paged(self, event: ChartGrid.Paged) -> None:
+        """Show the new page's range in the header."""
+        grid = self.view.grid
+        self.view.info = grid.info if grid else ""
+        self._update_header()
 
     # __ Data _______
 
     def _shown(self) -> list[str]:
-        """The runs overlaid in the metrics view: the selection, else the highlighted run."""
+        """The runs overlaid in the charts: the selection, else the highlighted run."""
         if self.selected:
             return list(self.selected)
         return [self.highlighted] if self.highlighted else []
@@ -272,7 +370,7 @@ class Explorer(App[None]):
         return self.streams[run_id]
 
     def poll(self) -> None:
-        """Read what changed on disk and redraw the visible view if needed."""
+        """Read what changed on disk and redraw the view if it changed."""
         self._polls += 1
         changed = self.index.refresh()
         if changed or self._polls % REBUILD_EVERY == 0:
@@ -280,118 +378,52 @@ class Explorer(App[None]):
         for run_id in set(self._shown()) | ({self.highlighted} - {None}):
             assert run_id is not None
             changed |= self._load(run_id).refresh()
-        if self._view() == "logs":
-            self._append_log()
-        elif changed:
+        if changed or isinstance(self.view, LogsView):
             self.redraw()
+        self._update_status()
 
-    def _view(self) -> str:
-        return self.query_one("#views", TabbedContent).active
-
-    # __ Views _______
+    # __ Drawing _______
 
     def redraw(self) -> None:
-        """Draw the active view from what is already read."""
-        match self._view():
-            case "metrics":
-                self._draw_metrics()
-            case "system":
-                self._draw_system()
-            case "logs":
-                self._append_log()
-            case "overview":
-                self._draw_overview()
-            case view:
-                raise ValueError(f"unsupported view: {view}")
-
-    def _page(self, count: int) -> tuple[int, int]:
-        """The first and last index shown of ``count`` charts; clamps :attr:`page`."""
-        per_page = self.rows * self.cols
-        self.page = min(self.page, max(math.ceil(count / per_page) - 1, 0))
-        start = self.page * per_page
-        return start, min(start + per_page, count)
-
-    def _plots(self, grid_id: str) -> list[PlotextPlot]:
-        return list(self.query_one(grid_id, Grid).query(PlotextPlot).results(PlotextPlot))
-
-    def _draw_metrics(self) -> None:
-        runs = self._shown()
-        names = list(dict.fromkeys(n for run_id in runs for n in self._load(run_id).metric_names()))
-        names = [name for name in names if self.metric_filter.lower() in name.lower()]
-        start, end = self._page(len(names))
-        info = f"x: {self.axis}   runs: {len(runs)}   metrics {start + 1}-{end} of {len(names)}"
-        self.query_one("#metrics-info", Static).update(info)
-
-        shown = names[start:end]
-        for slot, plot in enumerate(self._plots("#metric-grid")):
-            plt = plot.plt
-            plt.clear_figure()
-            if slot < len(shown):
-                plt.title(shown[slot])
-                plt.xlabel("time [min]" if self.axis == "time" else self.axis)
-                for run_id in runs:
-                    created = fmt.parse_iso(self.index.entries[run_id].meta["created"])
-                    xs, ys = _thin(*self._load(run_id).series(shown[slot], self.axis, created))
-                    if xs:
-                        plt.plot(xs, ys, label=run_id[-SHORT_ID:] if len(runs) > 1 else None)
-            plot.refresh()
-
-    def _draw_system(self) -> None:
-        plots = self._plots("#system-grid")
-        charts: list[tuple[str, str]] = []
-        streams = self._load(self.highlighted) if self.highlighted else None
-        if streams is not None:
-            for host, samples in streams.system.items():
-                quantities = dict.fromkeys(q for sample in samples for q in sample["values"])
-                charts += [(host, quantity) for quantity in quantities]
-        start, end = self._page(len(charts))
-        self.query_one("#system-info", Static).update(f"charts {start + 1}-{end} of {len(charts)}")
-
-        shown = charts[start:end]
-        for slot, plot in enumerate(plots):
-            plt = plot.plt
-            plt.clear_figure()
-            if streams is not None and slot < len(shown):
-                host, quantity = shown[slot]
-                samples = streams.system[host]
-                origin = samples[0]["time"]
-                points = [(s["time"], s["values"].get(quantity)) for s in samples]
-                xs = [(t - origin) / 60 for t, v in points if v is not None]
-                ys = [v for _, v in points if v is not None]
-                plt.title(f"{host} {quantity}")
-                plt.xlabel("time [min]")
-                plt.plot(*_thin(xs, ys))
-            plot.refresh()
-
-    def _append_log(self) -> None:
-        log = self.query_one("#log", Log)
-        if self.highlighted is None:
-            return
-        if self._log_tail is None:
-            log.clear()
-            files = log_files(self.root / self.highlighted)
-            if not files:
-                self.query_one("#log-info", Static).update("no logs yet")
-                return
-            path = files[self.log_choice % len(files)]
-            self.query_one("#log-info", Static).update(
-                f"{path.name}   ({len(files)} logs, r for the next)"
-            )
-            self._log_tail = fmt.Tail(path, max(path.stat().st_size - LOG_TAIL_BYTES, 0))
-        text = self._log_tail.read_bytes().decode(errors="replace")
-        if text:
-            log.write(label_markers(as_terminal_shows(text), self._load(self.highlighted).segments))
-
-    def _draw_overview(self) -> None:
-        widget = self.query_one("#overview-text", Static)
-        if self.highlighted is None:
-            widget.update("no run")
-            return
-        description = describe(
-            StoredRun(self.root / self.highlighted), self.index.children(self.highlighted)
+        """Draw the view from what is already read."""
+        context = Context(
+            root=self.root,
+            index=self.index,
+            highlighted=self.highlighted,
+            shown=self._shown(),
+            axis=self.axis,
+            load=self._load,
+            colour=self._colour,
         )
-        traceback = description.pop("traceback")
-        text = yaml.safe_dump(description, sort_keys=False)
-        if traceback:
-            text += "traceback:\n" + traceback
-        widget.update(Text(text))
+        self.view.draw(context)
+        self._update_header()
+        self._update_status()
+
+    def _update_header(self) -> None:
+        current = self.query_one(ContentSwitcher).current
+        header = Text()
+        for view in VIEWS:
+            header.append(view.title, style="bold" if view.title.lower() == current else "dim")
+            header.append("  ")
+        if self.view.info:
+            header.append(f"[{self.view.info}]", style="dim")
+        self.query_one("#main-header", Static).update(header)
+
+    def _update_status(self) -> None:
+        parts = [Text(str(self.root), style="dim")]
+        runs_filter = self.query_one("#runs-filter", Input).value
+        if runs_filter:
+            parts.append(Text(f'runs: "{runs_filter}"'))
+        view_filter = self.view.filter.value if self.view.filter else ""
+        if view_filter:
+            parts.append(Text(f'{self.view.title.lower()}: "{view_filter}"'))
+        parts.append(Text(f"[x: {self.axis}]"))
+        entry = self.index.entries.get(self.highlighted or "")
+        if entry is not None:
+            state = entry.state()
+            # A live run's marker pulses with every poll
+            glyph = SELECTED if state is not State.RUNNING or self._polls % 2 == 0 else UNSELECTED
+            parts.append(Text(f"{glyph} {state} {entry.id}", style=STATE_STYLES[state]))
+        if self.selected:
+            parts.append(Text(f"{len(self.selected)} selected"))
+        self.query_one("#status-left", Static).update(Text(SEPARATOR, style="dim").join(parts))

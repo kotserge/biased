@@ -52,6 +52,7 @@ class Index:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.entries: dict[str, Entry] = {}
+        self._positions: dict[str, int] = {}
 
     def refresh(self) -> bool:
         """Read new runs and the status of every run not finished; whether anything changed."""
@@ -77,6 +78,12 @@ class Index:
             changed |= status != entry.status
             entry.status = status
         return changed
+
+    def position(self, run_id: str) -> int:
+        """The place of ``run_id`` in the order the index first read the runs; it never changes."""
+        if run_id not in self._positions:
+            self._positions = {name: n for n, name in enumerate(self.entries)}
+        return self._positions[run_id]
 
     def children(self, run_id: str) -> list[str]:
         """The ids of the runs naming ``run_id`` as a parent."""
