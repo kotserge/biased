@@ -1,6 +1,7 @@
 """Stage v0: the toy script's runs, read back through files and the read API."""
 
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import biased
 from biased.cli import main as cli_main
 from biased.core.ids import host_name
 from biased.core.rules import heartbeat_timeout, resolve_state
+from biased.write.system import Sampler
 
 TOY = Path(__file__).with_name("toy.py")
 # Seconds to wait for a toy run to reach a state
@@ -151,3 +153,20 @@ def test_cli_lists_and_shows(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     shown = yaml.safe_load(capsys.readouterr().out)
     assert shown["state"] == "finished"
     assert shown["config"]["model"]["depth"] == 2
+
+
+def test_a_failed_start_restores_the_console_and_fails_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(self: Sampler) -> None:
+        raise RuntimeError("no sampler")
+
+    monkeypatch.setattr(Sampler, "start", broken)
+    stdout = os.fstat(1).st_ino
+    run = biased.Run(tmp_path)
+    with pytest.raises(RuntimeError, match="no sampler"), run:
+        pass
+    assert os.fstat(1).st_ino == stdout
+    stored = biased.load(run.id, tmp_path)
+    assert stored.state is biased.State.FAILED
+    assert "no sampler" in run.layout.log(run.host, 0).read_text()

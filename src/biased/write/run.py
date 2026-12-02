@@ -7,7 +7,8 @@ import signal
 import threading
 import time
 import traceback
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from types import FrameType, TracebackType
@@ -30,6 +31,7 @@ from biased.core.rules import (
     Direction,
     State,
     plain_value,
+    resume_steps,
     summarize,
     update_summary,
     visible,
@@ -45,6 +47,13 @@ logger = logging.getLogger(__name__)
 
 def _env_rank(name: str) -> int:
     return int(os.environ.get(name, "0"))
+
+
+def _restore_env(name: str, previous: str | None) -> None:
+    if previous is None:
+        os.environ.pop(name, None)
+    else:
+        os.environ[name] = previous
 
 
 class Run:
@@ -118,13 +127,8 @@ class Run:
         self._status: Status | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
-        self._flusher: threading.Thread | None = None
-        self._capture: Capture | None = None
-        self._sampler: Sampler | None = None
         self._signal: int | None = None
-        self._previous_handler: Any = None
-        self._handler_installed = False
-        self._previous_env: str | None = None
+        self._stack: ExitStack | None = None
 
     @property
     def is_writer(self) -> bool:
@@ -141,15 +145,18 @@ class Run:
     def __enter__(self) -> Self:
         self.layout.logs.mkdir(parents=True, exist_ok=True)
         self.layout.system.mkdir(exist_ok=True)
-        if self.is_writer:
-            self._open_segment()
-            self._previous_env = os.environ.get(layout().run_id_env)
-            os.environ[layout().run_id_env] = self.id
-        self._start_capture()
-        if self.local_rank == 0:
-            self._sampler = Sampler(self.layout.system_stream(self.host))
-            self._sampler.start()
-        self._install_signal_handler()
+        with ExitStack() as stack:
+            # Unwound in reverse, also when a later step fails: the status before the log closes
+            self._handle_sigterm(stack)
+            stack.enter_context(self._capturing())
+            if self.is_writer:
+                self._export_id(stack)
+                stack.enter_context(self._writing())
+            if self.local_rank == 0:
+                sampler = Sampler(self.layout.system_stream(self.host))
+                sampler.start()
+                stack.callback(sampler.stop)
+            self._stack = stack.pop_all()
         return self
 
     def __exit__(
@@ -158,39 +165,84 @@ class Run:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        state, reason = self._exit_state(exc)
-        text = "".join(traceback.format_exception(exc)) if state is State.FAILED and exc else None
+        assert self._stack is not None
+        self._stack.__exit__(exc_type, exc, tb)
 
-        if self.is_writer:
+    def _outcome(self, exc: BaseException | None) -> tuple[State, str | None, str | None]:
+        """The final state, its reason and the traceback of a failure.
+
+        A received signal wins over the exception it raised.
+        """
+        if self._signal is not None:
+            return State.INTERRUPTED, signal.Signals(self._signal).name, None
+        if exc is None or (isinstance(exc, SystemExit) and exc.code in (0, None)):
+            return State.FINISHED, None, None
+        if isinstance(exc, KeyboardInterrupt):
+            return State.INTERRUPTED, "KeyboardInterrupt", None
+        text = "".join(traceback.format_exception(exc))
+        return State.FAILED, f"{type(exc).__name__}: {exc}", text
+
+    @contextmanager
+    def _capturing(self) -> Iterator[None]:
+        """Tee the console into this rank's log; a failure's traceback goes into the log too."""
+        capture = Capture(self.layout.log(self.host, self.rank))
+        capture.start(layout().marker(now_iso(), os.getpid()))
+        error: BaseException | None = None
+        try:
+            yield
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            capture.stop()
+            _, _, text = self._outcome(error)
+            if text is not None:
+                capture.append(text)
+            capture.close()
+
+    @contextmanager
+    def _writing(self) -> Iterator[None]:
+        """Open the segment and flush in the background; write the final status at the end."""
+        self._open_segment()
+        flusher = threading.Thread(target=self._flush_loop, name="biased-flush", daemon=True)
+        flusher.start()
+        error: BaseException | None = None
+        try:
+            yield
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
             self._stop.set()
-            assert self._flusher is not None
-            self._flusher.join()
+            flusher.join()
             self._flush()
             status = self._status
             assert status is not None
+            state, reason, text = self._outcome(error)
             status["state"], status["ended"] = state, now_iso()
             status["reason"], status["traceback"] = reason, text
             self._write_status()
-            self._restore_env()
-        if self._sampler is not None:
-            self._sampler.stop()
-        self._stop_capture(text)
-        self._restore_signal_handler()
 
-    def _exit_state(self, exc: BaseException | None) -> tuple[State, str | None]:
-        """The final state and its reason; a received signal wins over the exception it raised."""
-        if self._signal is not None:
-            return State.INTERRUPTED, signal.Signals(self._signal).name
-        if exc is None:
-            return State.FINISHED, None
-        if isinstance(exc, KeyboardInterrupt):
-            return State.INTERRUPTED, "KeyboardInterrupt"
-        if isinstance(exc, SystemExit) and exc.code in (0, None):
-            return State.FINISHED, None
-        return State.FAILED, f"{type(exc).__name__}: {exc}"
+    def _export_id(self, stack: ExitStack) -> None:
+        """Set the run id variable for child processes until ``stack`` unwinds."""
+        name = layout().run_id_env
+        previous = os.environ.get(name)
+        os.environ[name] = self.id
+        stack.callback(_restore_env, name, previous)
+
+    def _handle_sigterm(self, stack: ExitStack) -> None:
+        """Turn SIGTERM into an interrupted run until ``stack`` unwinds; main thread only."""
+        if threading.current_thread() is not threading.main_thread():
+            return
+        previous = signal.signal(signal.SIGTERM, self._on_signal)
+        stack.callback(signal.signal, signal.SIGTERM, previous or signal.SIG_DFL)
+
+    def _on_signal(self, signum: int, frame: FrameType | None) -> None:
+        self._signal = signum
+        raise SystemExit(128 + signum)
 
     def _open_segment(self) -> None:
-        """Create the run or the next segment of it, then start the flush thread."""
+        """Create the run or the next segment of it."""
         run_json = read_json(self.layout.run)
         if run_json is None:
             self._create()
@@ -214,8 +266,6 @@ class Run:
             "heartbeat_interval": writer().heartbeat_interval,
         }
         self._write_status()
-        self._flusher = threading.Thread(target=self._flush_loop, name="biased-flush", daemon=True)
-        self._flusher.start()
 
     def _create(self) -> None:
         write_json(
@@ -263,42 +313,10 @@ class Run:
         )
 
     def _rebuild_summary(self) -> None:
-        resumed = [segment["resumed_from"] for segment in read_segments(self.layout)]
+        resumed = resume_steps(read_segments(self.layout))
         records = visible(read_jsonl(self.layout.metrics), resumed)
         self._summary = summarize(records, self._directions)
         write_json(self.layout.summary, self._summary)
-
-    def _start_capture(self) -> None:
-        marker = layout().marker(now_iso(), os.getpid())
-        self._capture = Capture(self.layout.log(self.host, self.rank))
-        self._capture.start(marker)
-
-    def _stop_capture(self, text: str | None) -> None:
-        assert self._capture is not None
-        self._capture.stop()
-        if text is not None:
-            self._capture.append(text)
-        self._capture.close()
-
-    def _install_signal_handler(self) -> None:
-        if threading.current_thread() is not threading.main_thread():
-            return
-        self._previous_handler = signal.signal(signal.SIGTERM, self._on_signal)
-        self._handler_installed = True
-
-    def _restore_signal_handler(self) -> None:
-        if self._handler_installed:
-            signal.signal(signal.SIGTERM, self._previous_handler or signal.SIG_DFL)
-
-    def _on_signal(self, signum: int, frame: FrameType | None) -> None:
-        self._signal = signum
-        raise SystemExit(128 + signum)
-
-    def _restore_env(self) -> None:
-        if self._previous_env is None:
-            os.environ.pop(layout().run_id_env, None)
-        else:
-            os.environ[layout().run_id_env] = self._previous_env
 
     # __ Writes _______
 
@@ -325,7 +343,8 @@ class Run:
                 if time.monotonic() - last_heartbeat >= writer().heartbeat_interval:
                     self._write_status()
                     last_heartbeat = time.monotonic()
-            except OSError:
+            # Any failure is logged and retried, so the heartbeat outlives it
+            except Exception:
                 logger.exception("biased: cannot write run %s", self.id)
 
     # __ Public API _______
