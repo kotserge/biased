@@ -1,7 +1,7 @@
 """The Textual app: the run list on the left, one view of the main pane on the right.
 
 ``tab`` cycles the views of :data:`~biased.tui.views.VIEWS`; ``?`` lists every key. Polls the
-files it shows every :data:`POLL_INTERVAL` seconds and writes nothing.
+files it shows every ``[tui]`` ``poll_interval`` seconds and writes nothing.
 """
 
 import os
@@ -20,7 +20,9 @@ from textual.widgets import ContentSwitcher, Input, Static
 from biased.core.clock import age
 from biased.core.rules import State
 from biased.read.live import STEP, Index, Streams
-from biased.tui.views import VIEWS, Context, LogsView, View
+from biased.tui.settings import tui
+from biased.tui.views import VIEWS, View
+from biased.tui.views.base import Context
 from biased.tui.widgets import (
     ChartGrid,
     HelpScreen,
@@ -28,39 +30,18 @@ from biased.tui.widgets import (
     RunsTable,
     ScrollPane,
     help_rows,
+    own_bindings,
     run_colour,
 )
 
-POLL_INTERVAL = 2.0
-# Runs table rows are rebuilt at least every this many polls, to update ages
-REBUILD_EVERY = 15
-SHORT_ID = 8
-# Run list columns and widths; fixed widths spare measuring every cell
-COLUMNS = (("", 1), ("id", SHORT_ID), ("kind", 8), ("state", 11), ("age", 4))
 # Spaces on each side of a text cell, and after the mark; the table's own cell padding is 0
 GAP = 1
-RUNS_WIDTH = 50
-# Columns kept for the main pane before the run list is hidden
-MIN_MAIN_WIDTH = 40
-STATE_STYLES = {
-    State.RUNNING: "bold green",
-    State.FINISHED: "dim",
-    State.FAILED: "bold red",
-    State.INTERRUPTED: "yellow",
-    State.DEAD: "red",
-}
-SELECTED, UNSELECTED = "\u25cf", "\u25cb"
-SEPARATOR = " \u2022 "
-# Cycled by `t`; the ansi themes draw with the terminal's own background and colours
-THEMES = ("ansi-dark", "ansi-light", "textual-dark", "textual-light")
-# ANSI background colour numbers of light terminals, as `$COLORFGBG` reports them
-LIGHT_BACKGROUNDS = {"7", "15"}
 
 
 def terminal_theme(environ: Mapping[str, str]) -> str:
     """The ansi theme matching the background ``$COLORFGBG`` reports; dark if it is unset."""
     background = environ.get("COLORFGBG", "").rpartition(";")[2]
-    return "ansi-light" if background in LIGHT_BACKGROUNDS else "ansi-dark"
+    return "ansi-light" if background in tui().light_backgrounds else "ansi-dark"
 
 
 VIEW_KEYS = "Next/previous view: " + ", ".join(view.title for view in VIEWS)
@@ -77,40 +58,33 @@ class Explorer(App[None]):
     """
 
     TITLE = "biased"
-    CSS = f"""
-    #runs-pane {{ width: {RUNS_WIDTH}; padding: 1 2; border-right: solid $border-blurred; }}
-    #main {{ width: 1fr; padding: 1 2; }}
-    .header {{ height: 1; margin-bottom: 1; }}
-    .filter {{ display: none; border: none; height: 1; padding: 0; background: $panel; }}
-    .filter.-active {{ display: block; }}
-    RunsTable {{ height: 1fr; }}
-    /* Panes still scroll with keys and the mouse wheel */
-    * {{ scrollbar-visibility: hidden; }}
-    ContentSwitcher, View {{ height: 1fr; }}
-    #status {{ dock: bottom; height: 1; background: $panel; }}
-    #status-left {{ width: 1fr; padding-left: 2; }}
-    #status-right {{ width: auto; padding-right: 2; }}
-    """
+    CSS_PATH = "explorer.tcss"
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("question_mark", "help", "Show or close this help"),
-        Binding("q", "quit", "Quit"),
-        Binding("tab", "cycle_view(1)", VIEW_KEYS, priority=True),
-        Binding("shift+tab", "cycle_view(-1)", VIEW_KEYS, priority=True),
-        Binding("escape", "escape", "Close the filter, or move the focus back to the runs"),
-        Binding("slash", "filter", "Filter the runs, or the charts of the open view"),
-        Binding("space", "toggle_select", "Select the run to overlay it in the charts"),
-        Binding("u", "clear_selection", "Deselect all runs"),
-        Binding("x", "cycle_axis", "Next x-axis: step, time, then any rising metric"),
-        Binding("left_square_bracket", "toggle_runs", "Show or hide the run list"),
-        Binding("t", "cycle_theme", THEME_KEYS),
-        Binding("c", "resize(0, 1)", "More/fewer chart columns"),
-        Binding("C", "resize(0, -1)", "More/fewer chart columns"),
-        Binding("r", "resize(1, 0)", "More/fewer chart rows"),
-        Binding("R", "resize(-1, 0)", "More/fewer chart rows"),
+        Binding("question_mark", "help", "Show or close this help", id="help"),
+        Binding("q", "quit", "Quit", id="quit"),
+        Binding("tab", "cycle_view(1)", VIEW_KEYS, priority=True, id="next-view"),
+        Binding("shift+tab", "cycle_view(-1)", VIEW_KEYS, priority=True, id="previous-view"),
+        Binding(
+            "escape", "escape", "Close the filter, or move the focus back to the runs", id="escape"
+        ),
+        Binding("slash", "filter", "Filter the runs, or the charts of the open view", id="filter"),
+        Binding(
+            "space", "toggle_select", "Select the run to overlay it in the charts", id="select"
+        ),
+        Binding("u", "clear_selection", "Deselect all runs", id="clear-selection"),
+        Binding("x", "cycle_axis", "Next x-axis: step, time, then any rising metric", id="axis"),
+        Binding("left_square_bracket", "toggle_runs", "Show or hide the run list", id="runs"),
+        Binding("t", "cycle_theme", THEME_KEYS, id="theme"),
+        Binding("c", "resize(0, 1)", "More/fewer chart columns", id="more-columns"),
+        Binding("C", "resize(0, -1)", "More/fewer chart columns", id="fewer-columns"),
+        Binding("r", "resize(1, 0)", "More/fewer chart rows", id="more-rows"),
+        Binding("R", "resize(-1, 0)", "More/fewer chart rows", id="fewer-rows"),
     ]
 
     def __init__(self, root: Path) -> None:
         super().__init__()
+        self.settings = tui()
+        self.state_styles = {state: self.settings.state_styles[state] for state in State}
         # Set before the first style pass; a later change restyles every widget
         self.theme = terminal_theme(os.environ)
         self.root = root
@@ -142,7 +116,7 @@ class Explorer(App[None]):
                 yield table
             with Vertical(id="main"):
                 yield Static(id="main-header", classes="header")
-                with ContentSwitcher(initial=VIEWS[0].title.lower()):
+                with ContentSwitcher(initial=VIEWS[0].key):
                     for view in VIEWS:
                         yield view()
         with Horizontal(id="status"):
@@ -151,8 +125,14 @@ class Explorer(App[None]):
 
     def on_mount(self) -> None:
         """Read the runs and start polling."""
+        self.set_keymap(self.settings.keymap)
+        self.query_one("#runs-pane").styles.width = self.settings.runs.width
         table = self.query_one(RunsTable)
-        for label, width in COLUMNS:
+        columns = self.settings.runs.columns
+        widths = {"": columns.mark, "id": columns.id, "kind": columns.kind}
+        widths |= {"state": columns.state, "age": columns.age}
+        # Fixed widths spare measuring every cell
+        for label, width in widths.items():
             table.add_column(label, width=width + (2 * GAP if label else GAP))
         self._apply_layout()
         self.index.refresh()
@@ -160,14 +140,15 @@ class Explorer(App[None]):
         table.focus()
         for pane in (*self.query(ScrollPane), *self.query(LogView)):
             self.watch(pane, "scroll_y", self._update_header, init=False)
-        self.set_interval(POLL_INTERVAL, self.poll)
+        self.set_interval(self.settings.poll_interval, self.poll)
 
     def on_resize(self, event: Resize) -> None:
         """Hide the run list on narrow terminals."""
         self._apply_layout()
 
     def _apply_layout(self) -> None:
-        squeezed = self.size.width < RUNS_WIDTH + MIN_MAIN_WIDTH
+        runs = self.settings.runs
+        squeezed = self.size.width < runs.width + runs.min_main_width
         self.query_one("#runs-pane").display = not (self.runs_hidden or squeezed)
 
     @property
@@ -211,13 +192,14 @@ class Explorer(App[None]):
         entry = self.index.entries[run_id]
         state = entry.state()
         pad = " " * GAP
-        glyph = SELECTED if run_id in self.selected else UNSELECTED
+        runs = self.settings.runs
+        glyph = runs.selected if run_id in self.selected else runs.unselected
         # Some fonts draw the mark wider than a cell; the space after it takes the overdraw
         mark = Text(glyph + pad, style=self._colour(run_id))
         texts = [
-            Text(pad + run_id[-SHORT_ID:] + pad),
+            Text(pad + run_id[-runs.columns.id :] + pad),
             Text(pad + entry.meta["kind"] + pad),
-            Text(pad + str(state) + pad, style=STATE_STYLES[state]),
+            Text(pad + str(state) + pad, style=self.state_styles[state]),
             Text(pad + age(entry.meta["created"]) + pad, style="dim"),
         ]
         if on_cursor:
@@ -266,14 +248,18 @@ class Explorer(App[None]):
 
     def action_help(self) -> None:
         """Show every key, grouped by where it applies."""
-        pane = [*RunsTable.BINDINGS, *ChartGrid.BINDINGS, *LogView.BINDINGS, *ScrollPane.BINDINGS]
-        sections = [("Anywhere", help_rows(self.BINDINGS)), ("Pane", help_rows(pane))]
+        keymap, display = self.settings.keymap, self.get_key_display
+        pane = own_bindings(self.query("*"))
+        sections = [
+            ("Anywhere", help_rows(self.BINDINGS, keymap, display)),
+            ("Pane", help_rows(pane, keymap, display)),
+        ]
         self.push_screen(HelpScreen(sections))
 
     def action_cycle_view(self, delta: int) -> None:
         """Show the next or previous view, keeping the focus where it was."""
         in_main = not self._in_runs()
-        names = [view.title.lower() for view in VIEWS]
+        names = [view.key for view in VIEWS]
         switcher = self.query_one(ContentSwitcher)
         current = names.index(switcher.current) if switcher.current in names else 0
         switcher.current = names[(current + delta) % len(names)]
@@ -301,9 +287,10 @@ class Explorer(App[None]):
         field.focus()
 
     def action_cycle_theme(self) -> None:
-        """Switch to the next colour theme of :data:`THEMES`."""
-        index = THEMES.index(self.theme) if self.theme in THEMES else -1
-        self.theme = THEMES[(index + 1) % len(THEMES)]
+        """Switch to the next colour theme of ``[tui]`` ``themes``."""
+        themes = self.settings.themes
+        index = themes.index(self.theme) if self.theme in themes else -1
+        self.theme = themes[(index + 1) % len(themes)]
 
     def action_toggle_runs(self) -> None:
         """Show or hide the run list."""
@@ -348,12 +335,9 @@ class Explorer(App[None]):
         if in_main:
             self.action_focus_main()
 
-    def action_cycle_log(self, delta: int) -> None:
-        """Show the log of the next or previous rank or host."""
-        view = self.view
-        if isinstance(view, LogsView):
-            view.cycle(delta)
-            self.redraw()
+    def on_view_redraw(self, event: View.Redraw) -> None:
+        """Redraw the view that asked for it."""
+        self.redraw()
 
     def on_chart_grid_paged(self, event: ChartGrid.Paged) -> None:
         """Show the new page's range in the header."""
@@ -379,12 +363,12 @@ class Explorer(App[None]):
         """Read what changed on disk and redraw the view if it changed."""
         self._polls += 1
         changed = self.index.refresh()
-        if changed or self._polls % REBUILD_EVERY == 0:
+        if changed or self._polls % self.settings.rebuild_every == 0:
             self._fill_table()
         for run_id in set(self._shown()) | ({self.highlighted} - {None}):
             assert run_id is not None
             changed |= self._load(run_id).refresh()
-        if changed or isinstance(self.view, LogsView):
+        if changed or self.view.follows:
             self.redraw()
         self._update_status()
 
@@ -409,7 +393,7 @@ class Explorer(App[None]):
         current = self.query_one(ContentSwitcher).current
         header = Text()
         for view in VIEWS:
-            header.append(view.title, style="bold" if view.title.lower() == current else "dim")
+            header.append(view.title, style="bold" if view.key == current else "dim")
             header.append("  ")
         for part in (self.view.info, self.view.position()):
             if part:
@@ -423,15 +407,18 @@ class Explorer(App[None]):
             parts.append(Text(f'runs: "{runs_filter}"'))
         view_filter = self.view.filter.value if self.view.filter else ""
         if view_filter:
-            parts.append(Text(f'{self.view.title.lower()}: "{view_filter}"'))
+            parts.append(Text(f'{self.view.key}: "{view_filter}"'))
         if self.view.uses_axis:
             parts.append(Text(f"[x: {self.axis}]"))
         entry = self.index.entries.get(self.highlighted or "")
         if entry is not None:
             state = entry.state()
             # A live run's marker pulses with every poll
-            glyph = SELECTED if state is not State.RUNNING or self._polls % 2 == 0 else UNSELECTED
-            parts.append(Text(f"{glyph} {state} {entry.id}", style=STATE_STYLES[state]))
+            runs = self.settings.runs
+            pulse = state is not State.RUNNING or self._polls % 2 == 0
+            glyph = runs.selected if pulse else runs.unselected
+            parts.append(Text(f"{glyph} {state} {entry.id}", style=self.state_styles[state]))
         if self.selected:
             parts.append(Text(f"{len(self.selected)} selected"))
-        self.query_one("#status-left", Static).update(Text(SEPARATOR, style="dim").join(parts))
+        separator = Text(self.settings.separator, style="dim")
+        self.query_one("#status-left", Static).update(separator.join(parts))

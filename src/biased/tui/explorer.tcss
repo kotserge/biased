@@ -1,0 +1,13 @@
+/* The explorer's layout; the run list's width is the [tui.runs] width setting */
+#runs-pane { padding: 1 2; border-right: solid $border-blurred; }
+#main { width: 1fr; padding: 1 2; }
+.header { height: 1; margin-bottom: 1; }
+.filter { display: none; border: none; height: 1; padding: 0; background: $panel; }
+.filter.-active { display: block; }
+RunsTable { height: 1fr; }
+/* Panes still scroll with keys and the mouse wheel */
+* { scrollbar-visibility: hidden; }
+ContentSwitcher, View { height: 1fr; }
+#status { dock: bottom; height: 1; background: $panel; }
+#status-left { width: 1fr; padding-left: 2; }
+#status-right { width: auto; padding-right: 2; }

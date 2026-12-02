@@ -49,3 +49,65 @@ job_id_variables = ["SLURM_JOB_ID", "PBS_JOBID", "LSB_JOBID", "JOB_ID"]
 device_variables = ["CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "SLURM_JOB_GPUS"]
 # Copied into each segment from the working directory up to the git root
 lock_files = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "conda-lock.yml"]
+
+[tui]
+# Seconds between reads of the files the explorer shows
+poll_interval = 2.0
+# The run list is rebuilt at least every this many polls, to update ages
+rebuild_every = 15
+# Cycled by `t`; the ansi themes draw with the terminal's own background and colours
+themes = ["ansi-dark", "ansi-light", "textual-dark", "textual-light"]
+# ANSI background colour numbers of light terminals, as $COLORFGBG reports them
+light_backgrounds = ["7", "15"]
+# Run colours as terminal (ANSI) colour names, so they follow the terminal's colour scheme
+palette = [
+    "blue", "yellow", "green", "red", "magenta", "cyan",
+    "bright_blue", "bright_yellow", "bright_green", "bright_red", "bright_magenta", "bright_cyan",
+]
+# Points per line; longer series are thinned evenly before plotting
+max_points = 2000
+# Chart grid rows and columns stay within 1..max_grid
+max_grid = 6
+# Between the parts of the status bar
+separator = " • "
+
+# Binding id to keys, comma-separated, e.g. down = "j,down"; the ids are those of the Bindings
+[tui.keymap]
+
+[tui.runs]
+# Columns of the run list
+width = 50
+# Columns kept for the main pane before the run list is hidden
+min_main_width = 40
+selected = "●"
+unselected = "○"
+
+# Characters per run list column; the id column shows the last `id` characters of the id
+[tui.runs.columns]
+mark = 1
+id = 8
+kind = 8
+state = 11
+age = 4
+
+# Rich styles of each run state
+[tui.state_styles]
+running = "bold green"
+finished = "dim"
+failed = "bold red"
+interrupted = "yellow"
+dead = "red"
+
+# Initial chart rows and columns of each chart view, by view title in lower case
+[tui.grids]
+metrics = [3, 3]
+system = [2, 3]
+
+[tui.logs]
+# Bytes of a log shown when it is first opened
+tail_bytes = 1_000_000
+max_lines = 20000
+
+[tui.overview]
+# Key columns fit their section's longest key, up to this many characters
+max_key_width = 40

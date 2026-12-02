@@ -5,7 +5,7 @@ together in the help (``j/k``: "Down/up").
 """
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import ClassVar, Protocol
 
 from rich.text import Text
@@ -18,27 +18,10 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Label, Log, Static
 from textual_plotext import PlotextPlot
 
-# Run colours as terminal (ANSI) colour names, so they follow the terminal's colour scheme
-PALETTE = (
-    "blue",
-    "yellow",
-    "green",
-    "red",
-    "magenta",
-    "cyan",
-    "bright_blue",
-    "bright_yellow",
-    "bright_green",
-    "bright_red",
-    "bright_magenta",
-    "bright_cyan",
-)
-# Points per line; longer series are thinned evenly before plotting
-MAX_POINTS = 2000
-# Grid rows and columns stay within 1..MAX_GRID
-MAX_GRID = 6
-# Textual key names shown as typed
-KEY_NAMES = {"question_mark": "?", "slash": "/", "escape": "esc", "left_square_bracket": "["}
+from biased.tui.settings import tui
+
+# The help lists the bindings of classes in modules under this prefix
+PACKAGE = "biased."
 
 # Descriptions shared by every pane, so the help lists their keys once
 DOWN_UP = "Down/up: next run, chart or line"
@@ -46,33 +29,63 @@ TOP_BOTTOM = "First/last run, or top/bottom of the pane"
 PAGE_DOWN_UP = "Page down/up"
 NEXT_PREVIOUS = "Next/previous chart page; in Logs, next/previous rank"
 
+# Vim keys of the scrolled panes
+SCROLL_BINDINGS: list[BindingType] = [
+    Binding("j", "scroll_down", DOWN_UP, id="down"),
+    Binding("k", "scroll_up", DOWN_UP, id="up"),
+    Binding("g", "scroll_home", TOP_BOTTOM, id="top"),
+    Binding("G", "scroll_end", TOP_BOTTOM, id="bottom"),
+    Binding("ctrl+d", "page_down", PAGE_DOWN_UP, id="page-down"),
+    Binding("ctrl+u", "page_up", PAGE_DOWN_UP, id="page-up"),
+]
+
 
 def run_colour(position: int) -> str:
     """The Rich colour name of the run at ``position`` in the run list; neighbours differ."""
-    return PALETTE[position % len(PALETTE)]
+    palette = tui().palette
+    return palette[position % len(palette)]
 
 
 def plotext_colour(colour: str) -> str:
-    """The plotext name of a :data:`PALETTE` colour (plotext writes ``bright_x`` as ``x+``)."""
+    """The plotext name of a ``palette`` colour (plotext writes ``bright_x`` as ``x+``)."""
     return colour.removeprefix("bright_") + "+" if colour.startswith("bright_") else colour
 
 
 def thin(xs: list[float], ys: list[float]) -> tuple[list[float], list[float]]:
-    """At most :data:`MAX_POINTS` evenly spaced points of a series."""
-    stride = math.ceil(len(xs) / MAX_POINTS) if xs else 1
+    """At most ``[tui]`` ``max_points`` evenly spaced points of a series."""
+    stride = math.ceil(len(xs) / tui().max_points) if xs else 1
     return xs[::stride], ys[::stride]
 
 
-def help_rows(bindings: Iterable[BindingType]) -> list[tuple[str, str]]:
-    """``(keys, description)`` per distinct description, its keys joined by ``/`` in order."""
+def help_rows(
+    bindings: Iterable[BindingType], keymap: Mapping[str, str], display: Callable[[Binding], str]
+) -> list[tuple[str, str]]:
+    """``(keys, description)`` per distinct description, its keys joined by ``/`` in order.
+
+    ``keymap`` maps binding ids to comma-separated keys that replace the bindings' own;
+    ``display`` shows a key as typed (``App.get_key_display``).
+    """
     rows: dict[str, list[str]] = {}
     for binding in bindings:
         assert isinstance(binding, Binding)
         keys = rows.setdefault(binding.description, [])
-        name = KEY_NAMES.get(binding.key, binding.key)
-        if name not in keys:
-            keys.append(name)
+        typed = keymap.get(binding.id or "", binding.key)
+        for key in typed.split(","):
+            name = display(Binding(key.strip(), binding.action))
+            if name not in keys:
+                keys.append(name)
     return [("/".join(keys), description) for description, keys in rows.items()]
+
+
+def own_bindings(widgets: Iterable[object]) -> list[BindingType]:
+    """The bindings the classes of ``widgets`` declare in this package, each class once."""
+    classes = dict.fromkeys(
+        base
+        for widget in widgets
+        for base in type(widget).__mro__
+        if base.__module__.startswith(PACKAGE)
+    )
+    return [binding for cls in classes for binding in vars(cls).get("BINDINGS", [])]
 
 
 class Cells(Protocol):
@@ -93,13 +106,15 @@ class RunsTable(DataTable[Text]):
     }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("j", "cursor_down", DOWN_UP),
-        Binding("k", "cursor_up", DOWN_UP),
-        Binding("g", "first", TOP_BOTTOM),
-        Binding("G", "last", TOP_BOTTOM),
-        Binding("ctrl+d", "page_down", PAGE_DOWN_UP),
-        Binding("ctrl+u", "page_up", PAGE_DOWN_UP),
-        Binding("enter", "app.focus_main", "Move the focus from the runs into the view"),
+        Binding("j", "cursor_down", DOWN_UP, id="down"),
+        Binding("k", "cursor_up", DOWN_UP, id="up"),
+        Binding("g", "first", TOP_BOTTOM, id="top"),
+        Binding("G", "last", TOP_BOTTOM, id="bottom"),
+        Binding("ctrl+d", "page_down", PAGE_DOWN_UP, id="page-down"),
+        Binding("ctrl+u", "page_up", PAGE_DOWN_UP, id="page-up"),
+        Binding(
+            "enter", "app.focus_main", "Move the focus from the runs into the view", id="focus-main"
+        ),
     ]
 
     cells: Cells | None = None
@@ -178,12 +193,12 @@ class ChartGrid(Grid):
     ChartGrid { height: 1fr; grid-gutter: 1 2; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("h", "move(0, -1)", "Chart to the left/right"),
-        Binding("l", "move(0, 1)", "Chart to the left/right"),
-        Binding("j", "move(1, 0)", DOWN_UP),
-        Binding("k", "move(-1, 0)", DOWN_UP),
-        Binding("n", "page(1)", NEXT_PREVIOUS),
-        Binding("N", "page(-1)", NEXT_PREVIOUS),
+        Binding("h", "move(0, -1)", "Chart to the left/right", id="left"),
+        Binding("l", "move(0, 1)", "Chart to the left/right", id="right"),
+        Binding("j", "move(1, 0)", DOWN_UP, id="down"),
+        Binding("k", "move(-1, 0)", DOWN_UP, id="up"),
+        Binding("n", "page(1)", NEXT_PREVIOUS, id="next-page"),
+        Binding("N", "page(-1)", NEXT_PREVIOUS, id="previous-page"),
     ]
 
     class Paged(Message):
@@ -218,9 +233,10 @@ class ChartGrid(Grid):
         return list(self.query_children(Chart).results(Chart))
 
     async def resize(self, rows: int, cols: int) -> None:
-        """Change the grid by ``rows`` and ``cols``, each kept within 1..:data:`MAX_GRID`."""
-        self.rows = min(max(self.rows + rows, 1), MAX_GRID)
-        self.cols = min(max(self.cols + cols, 1), MAX_GRID)
+        """Change the grid by ``rows`` and ``cols``, each kept within 1..``[tui]`` ``max_grid``."""
+        limit = tui().max_grid
+        self.rows = min(max(self.rows + rows, 1), limit)
+        self.cols = min(max(self.cols + cols, 1), limit)
         self.page = 0
         await self.remove_children()
         self._apply_size()
@@ -272,34 +288,18 @@ class ChartGrid(Grid):
 
 
 class LogView(Log):
-    """A console log, scrolled with vim keys; ``n``/``N`` switch to another rank or host."""
+    """A console log, scrolled with vim keys."""
 
     DEFAULT_CSS = """
     LogView { background: transparent; height: 1fr; }
     """
-    BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("j", "scroll_down", DOWN_UP),
-        Binding("k", "scroll_up", DOWN_UP),
-        Binding("g", "scroll_home", TOP_BOTTOM),
-        Binding("G", "scroll_end", TOP_BOTTOM),
-        Binding("ctrl+d", "page_down", PAGE_DOWN_UP),
-        Binding("ctrl+u", "page_up", PAGE_DOWN_UP),
-        Binding("n", "app.cycle_log(1)", NEXT_PREVIOUS),
-        Binding("N", "app.cycle_log(-1)", NEXT_PREVIOUS),
-    ]
+    BINDINGS: ClassVar[list[BindingType]] = SCROLL_BINDINGS
 
 
 class ScrollPane(VerticalScroll):
     """A scrolled text pane with vim keys."""
 
-    BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("j", "scroll_down", DOWN_UP),
-        Binding("k", "scroll_up", DOWN_UP),
-        Binding("g", "scroll_home", TOP_BOTTOM),
-        Binding("G", "scroll_end", TOP_BOTTOM),
-        Binding("ctrl+d", "page_down", PAGE_DOWN_UP),
-        Binding("ctrl+u", "page_up", PAGE_DOWN_UP),
-    ]
+    BINDINGS: ClassVar[list[BindingType]] = SCROLL_BINDINGS
 
 
 class Placeholder(Static):
@@ -326,9 +326,7 @@ class HelpScreen(ModalScreen[None]):
     HelpScreen Static { width: auto; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("question_mark", "close", "Close help"),
-        Binding("escape", "close", "Close help"),
-        Binding("q", "close", "Close help"),
+        Binding("question_mark,escape,q", "close", "Close help", id="close-help"),
     ]
 
     def __init__(self, sections: list[tuple[str, list[tuple[str, str]]]]) -> None:

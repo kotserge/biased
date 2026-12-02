@@ -7,8 +7,6 @@ from biased.core.layout import layout
 from biased.core.schema import Segment
 
 ANSI_PATTERN = re.compile(r"\x1b(\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])")
-# Bytes of a log file shown when it is first opened
-LOG_TAIL_BYTES = 1_000_000
 
 
 def as_terminal_shows(text: str) -> str:

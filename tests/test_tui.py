@@ -12,14 +12,18 @@ from test_run import WAIT, _toy, _wait_for_line
 from textual.widgets import Static
 
 import biased
+from biased.core import settings
 from biased.core.clock import now_iso
 from biased.core.ids import new_id
 from biased.core.layout import RunLayout, layout
 from biased.core.schema import RunMeta, Status
 from biased.read.live import Index
-from biased.tui.app import SELECTED, Explorer, terminal_theme
+from biased.tui.app import Explorer, terminal_theme
 from biased.tui.logtext import as_terminal_shows
-from biased.tui.views import MetricsView, OverviewView, SystemView, _section, shorten
+from biased.tui.settings import tui
+from biased.tui.views.metrics import MetricsView
+from biased.tui.views.overview import OverviewView, section, shorten
+from biased.tui.views.system import SystemView
 from biased.tui.widgets import ChartGrid, HelpScreen, LogView, RunsTable, ScrollPane
 
 SIZE = (180, 50)
@@ -124,7 +128,8 @@ async def test_views_and_vim_keys(
         assert app.theme == "ansi-dark"
         await pilot.press("t")
         assert app.theme == "ansi-light"
-        assert [str(table.get_row(run_id)[0]).strip() for run_id in two_runs] == [SELECTED] * 2
+        marks = [str(table.get_row(run_id)[0]).strip() for run_id in two_runs]
+        assert marks == [tui().runs.selected] * 2
 
         await pilot.press("escape", "slash", *two_runs[1][-6:], "enter")
         assert table.row_count == 1
@@ -134,7 +139,7 @@ async def test_views_and_vim_keys(
 
 
 def test_long_overview_values_wrap_in_their_column() -> None:
-    header, grid, _ = _section("Run", {"argv": "word " * 30})
+    header, grid, _ = section("Run", {"argv": "word " * 30})
     assert isinstance(grid, Table)
     console = Console(width=60, file=io.StringIO(), record=True)
     console.print(grid)
@@ -256,3 +261,18 @@ def test_index_reads_only_unfinished_statuses(tmp_path: Path) -> None:
 def test_logs_show_what_a_terminal_shows() -> None:
     text = "a 10%\r a 50%\r a 100%\n\x1b[Ab\x1b[0m\n\r\n"
     assert as_terminal_shows(text) == " a 100%\nb\n\n"
+
+
+async def test_the_keymap_rebinds_keys_and_the_help_shows_them(
+    tmp_path: Path, test_settings: Path
+) -> None:
+    with test_settings.open("a") as file:
+        file.write('[tui.keymap]\nnext-view = "w"\n')
+    settings.reload()
+    app = Explorer(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("w")
+        assert isinstance(app.view, MetricsView)
+        await pilot.press("question_mark")
+        assert isinstance(app.screen, HelpScreen)
+        assert "w/shift+tab" in {keys for _, rows in app.screen.sections for keys, _ in rows}
