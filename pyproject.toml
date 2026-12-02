@@ -1,0 +1,74 @@
+[project]
+name = "biased"
+version = "0.1.0"
+description = "A local, file-based run logger for machine learning projects, with a terminal explorer."
+requires-python = ">=3.12"
+dependencies = [
+    "pandas>=2.0",
+    "psutil>=5.9",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+lightning = ["lightning>=2.5"]
+nvidia = ["nvidia-ml-py>=12.0"]
+tui = ["textual>=0.80", "textual-plotext>=1.0"]
+
+[project.scripts]
+biased = "biased.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/biased"]
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.20",
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.6",
+    "lightning>=2.5",
+    "torch>=2.4",
+    "textual>=0.80",
+    "textual-plotext>=1.0",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+asyncio_mode = "auto"
+pythonpath = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, isort, pyupgrade, bugbear, pydocstyle, flake8-annotations
+select = ["E", "F", "I", "UP", "B", "D", "ANN"]
+# D105/D107: documented by the class; D401: noun-phrase summaries; ANN401: Any at boundaries
+ignore = ["D105", "D107", "D401", "ANN401"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+# A test's name states what it checks; module docstrings stay required
+"tests/*" = ["D103"]
+
+[tool.basedpyright]
+venvPath = "."
+venv = ".venv"
+typeCheckingMode = "standard"
+include = ["src", "tests"]
+reportMissingTypeStubs = false
