@@ -69,7 +69,7 @@ class Run:
     run_id : str | None
         The run to create or resume; ``None`` reads the ``[layout]`` ``run_id_env`` variable,
         else takes a new id. A rank other than 0 must get its id from one of the two.
-    kind, parents, group, tags, directions
+    kind, parents, tags, directions
         Fixed when the run is created and ignored on resume. ``directions`` maps metric names to
         ``"min"`` or ``"max"``, which decides their best value in the summary.
     config : Mapping[str, Any] | None
@@ -93,7 +93,6 @@ class Run:
         run_id: str | None = None,
         kind: str = "train",
         parents: Sequence[Parent] = (),
-        group: str = "",
         tags: Sequence[str] = (),
         config: Mapping[str, Any] | None = None,
         directions: Mapping[str, str] | None = None,
@@ -114,7 +113,6 @@ class Run:
 
         self.kind = kind
         self._parents = list(parents)
-        self._group = group
         self._tags = list(tags)
         self._config = dict(config or {})
         self._directions = {name: str(Direction(d)) for name, d in (directions or {}).items()}
@@ -276,7 +274,6 @@ class Run:
                 "kind": self.kind,
                 "created": now_iso(),
                 "parents": [asdict(parent) for parent in self._parents],
-                "group": self._group,
                 "tags": self._tags,
                 "directions": self._directions,
             },

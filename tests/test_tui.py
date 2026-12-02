@@ -218,7 +218,6 @@ def _fake_runs(root: Path, count: int) -> None:
             "kind": "train",
             "created": now_iso(),
             "parents": [],
-            "group": "g",
             "tags": [],
             "directions": {},
         }

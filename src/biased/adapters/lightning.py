@@ -149,7 +149,6 @@ def start(
     config: Mapping[str, Any] | None = None,
     parents: Sequence[str | Parent] = (),
     resume_from: str | None = None,
-    group: str = "",
     tags: Sequence[str] = (),
     directions: Mapping[str, str] | None = None,
 ) -> Iterator[Session]:
@@ -157,7 +156,7 @@ def start(
 
     Parameters
     ----------
-    root, run_id, kind, config, group, tags, directions
+    root, run_id, kind, config, tags, directions
         As for :class:`~biased.write.run.Run`, ``run_id`` from the environment included.
     parents : Sequence[str | Parent]
         Parent run ids, or :class:`~biased.core.schema.Parent` to name the file to load; a bare
@@ -182,7 +181,6 @@ def start(
         run_id=run_id,
         kind=kind,
         parents=resolved,
-        group=group,
         tags=tags,
         config=config,
         directions=directions,

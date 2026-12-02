@@ -210,7 +210,6 @@ def describe(run: StoredRun, children: list[str]) -> dict[str, Any]:
         "kind": run.meta["kind"],
         "state": str(run.state),
         "created": run.meta["created"],
-        "group": run.meta["group"],
         "tags": run.meta["tags"],
         "parents": run.meta["parents"],
         "children": children,
@@ -231,7 +230,7 @@ def describe(run: StoredRun, children: list[str]) -> dict[str, Any]:
 def runs(root: str | os.PathLike[str] | None = None) -> pd.DataFrame:
     """One row per run, oldest first.
 
-    Columns ``id``, ``kind``, ``state``, ``created``, ``group``, ``tags``, ``parents``, then the
+    Columns ``id``, ``kind``, ``state``, ``created``, ``tags``, ``parents``, then the
     latest config flattened as ``config.<key>`` and the summary as ``summary.<metric>.<field>``.
     """
     rows = []
@@ -244,7 +243,6 @@ def runs(root: str | os.PathLike[str] | None = None) -> pd.DataFrame:
                 "kind": meta["kind"],
                 "state": str(run.state),
                 "created": pd.Timestamp(meta["created"]),
-                "group": meta["group"],
                 "tags": meta["tags"],
                 "parents": [parent["id"] for parent in meta["parents"]],
                 **flatten(run.config(), "config."),

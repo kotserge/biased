@@ -34,9 +34,9 @@ class Entry:
         return run_state(self.status, now)
 
     def matches(self, text: str) -> bool:
-        """Whether ``text`` occurs, case ignored, in the id, kind, group or a tag."""
+        """Whether ``text`` occurs, case ignored, in the id, kind or a tag."""
         meta = self.meta
-        haystack = " ".join([meta["id"], meta["kind"], meta["group"], *meta["tags"]])
+        haystack = " ".join([meta["id"], meta["kind"], *meta["tags"]])
         return text.lower() in haystack.lower()
 
 

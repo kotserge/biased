@@ -33,7 +33,6 @@ class RunMeta(TypedDict):
     kind: str
     created: str
     parents: list[ParentRecord]
-    group: str
     tags: list[str]
     # Metric name to "min" or "max"
     directions: dict[str, str]
