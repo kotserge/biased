@@ -95,6 +95,16 @@ The packaged `src/biased/defaults.toml`, shadowed by the file `$BIASED_SETTINGS`
 keep_checkpoints = ["all"]   # keep every checkpoint
 ```
 
+## Testing
+
+For testing:
+
+```sh
+uv run python tests/demo.py runs-demo
+uv run biased tui --root runs-demo
+uv run python tests/demo.py runs-demo --live   # in a second terminal
+```
+
 ## Structure
 
 ```
