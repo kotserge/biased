@@ -26,8 +26,28 @@ logger = logging.getLogger(__name__)
 SOURCE_PATCH = "source.patch"
 
 
-def _git(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
+def _git(*args: str, cwd: Path) -> subprocess.CompletedProcess[bytes]:
+    # Bytes: neither file names nor the contents in a diff need be UTF-8
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=False)
+
+
+def _git_line(*args: str, cwd: Path) -> str:
+    """The output of a git command that prints one line.
+
+    Parameters
+    ----------
+    *args : str
+        The command and its arguments, such as ``rev-parse HEAD``.
+    cwd : Path
+        Where git runs.
+
+    Returns
+    -------
+    str
+        Stripped; empty when the command fails.
+    """
+    result = _git(*args, cwd=cwd)
+    return os.fsdecode(result.stdout.strip()) if result.returncode == 0 else ""
 
 
 def git_root(cwd: Path) -> Path | None:
@@ -45,32 +65,40 @@ def git_root(cwd: Path) -> Path | None:
     """
     if shutil.which("git") is None:
         return None
-    result = _git("rev-parse", "--show-toplevel", cwd=cwd)
-    return Path(result.stdout.strip()) if result.returncode == 0 else None
+    top = _git_line("rev-parse", "--show-toplevel", cwd=cwd)
+    return Path(top) if top else None
 
 
-def source_patch(root: Path) -> str:
+def source_patch(root: Path, max_untracked_bytes: int) -> tuple[bytes, list[str]]:
     """A ``git apply``-able patch of every uncommitted change against ``HEAD``.
 
-    Includes untracked files that ``.gitignore`` does not exclude; writes nothing into the
-    repository.
+    Includes untracked files that ``.gitignore`` does not exclude, up to ``max_untracked_bytes``
+    each; writes nothing into the repository.
 
     Parameters
     ----------
     root : Path
         The top of a git work tree.
+    max_untracked_bytes : int
+        The size above which an untracked file is left out.
 
     Returns
     -------
-    str
-        Empty for a clean work tree.
+    bytes
+        The patch; empty for a clean work tree.
+    list[str]
+        The untracked files left out, relative to ``root``.
     """
     patch = _git("diff", "HEAD", "--binary", cwd=root).stdout
     untracked = _git("ls-files", "--others", "--exclude-standard", "-z", cwd=root).stdout
-    for name in filter(None, untracked.split("\0")):
+    skipped = []
+    for name in map(os.fsdecode, filter(None, untracked.split(b"\0"))):
+        if (root / name).lstat().st_size > max_untracked_bytes:
+            skipped.append(name)
+            continue
         # --no-index exits 1 whenever the files differ, which they always do here
         patch += _git("diff", "--binary", "--no-index", "/dev/null", name, cwd=root).stdout
-    return patch
+    return patch, skipped
 
 
 def lock_files(cwd: Path, stop: Path | None, names: Iterable[str]) -> list[Path]:
@@ -145,8 +173,9 @@ class ProcessProvider:
 class GitProvider:
     """``sha`` and ``branch`` of the work tree, and ``source.patch`` of its uncommitted changes.
 
-    Outside a work tree (or without git) it records nothing; ``branch`` is empty when detached
-    and ``sha`` in a repository without commits.
+    ``skipped`` lists the untracked files too large for the patch (``[collect.git]``). Outside a
+    work tree (or without git) it records nothing; ``branch`` is empty when detached and ``sha``
+    in a repository without commits.
     """
 
     def collect(self, cwd: Path) -> Provenance:
@@ -165,10 +194,10 @@ class GitProvider:
         root = git_root(cwd)
         if root is None:
             return Provenance({})
-        sha = _git("rev-parse", "HEAD", cwd=root).stdout.strip()
-        branch = _git("branch", "--show-current", cwd=root).stdout.strip()
-        patch = source_patch(root).encode()
-        return Provenance({"sha": sha, "branch": branch}, {SOURCE_PATCH: patch})
+        sha = _git_line("rev-parse", "HEAD", cwd=root)
+        branch = _git_line("branch", "--show-current", cwd=root)
+        patch, skipped = source_patch(root, collect().git.max_untracked_bytes)
+        return Provenance({"sha": sha, "branch": branch, "skipped": skipped}, {SOURCE_PATCH: patch})
 
 
 class PackagesProvider:
@@ -287,7 +316,8 @@ def gather(sources: Mapping[str, ProvenanceProvider], cwd: Path) -> dict[str, Pr
             _check(record)
         # Any failure of a provider, built in or installed, is recorded, not raised
         except Exception as error:
-            logger.exception("provenance %s failed", name)
-            record = Provenance({"error": f"{type(error).__name__}: {error}"})
+            message = f"{type(error).__name__}: {error}"
+            logger.warning("provenance %s failed: %s", name, message)
+            record = Provenance({"error": message})
         records[name] = record
     return records

@@ -14,6 +14,13 @@ class ProcessSettings:
 
 
 @dataclass(frozen=True)
+class GitSettings:
+    """The ``[collect.git]`` settings of the ``git`` provider."""
+
+    max_untracked_bytes: int
+
+
+@dataclass(frozen=True)
 class LockFileSettings:
     """The ``[collect.lock_files]`` settings of the ``lock_files`` provider."""
 
@@ -29,6 +36,7 @@ class CollectSettings:
     console: str
     system_interval: float
     process: ProcessSettings
+    git: GitSettings
     lock_files: LockFileSettings
 
 

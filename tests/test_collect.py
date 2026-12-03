@@ -1,6 +1,8 @@
 """The collector seams: lookup by name, injected implementations, failures kept out of the run."""
 
 import json
+import re
+import subprocess
 import sys
 from collections.abc import Mapping
 from importlib.metadata import EntryPoint
@@ -14,6 +16,7 @@ from biased.collect.api import Provenance
 from biased.collect.system import Sampler
 from biased.core import plugins, settings
 from biased.core.layout import RunLayout
+from biased.store.writer import make_run_dir
 
 # __ Fakes _______
 
@@ -144,6 +147,37 @@ def test_the_builtin_providers_outside_git(tmp_path: Path, monkeypatch: pytest.M
     assert records["process"].values["cwd"] == str(tmp_path)
     assert "biased" in records["packages"].values
     assert records["lock_files"] == Provenance({"files": ["uv.lock"]}, {"uv.lock": b"lock"})
+
+
+def _git(repo: Path, *args: str) -> None:
+    identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+    subprocess.run(["git", *identity, *args], cwd=repo, check=True, capture_output=True)
+
+
+def test_the_git_provider_in_a_work_tree(tmp_path: Path, test_settings: Path) -> None:
+    with test_settings.open("a") as file:
+        file.write("[collect.git]\nmax_untracked_bytes = 100\n")
+    settings.reload()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    assert provenance.GitProvider().collect(repo).values["sha"] == ""
+
+    (repo / "train.py").write_text("print('train')\n")
+    _git(repo, "add", "train.py")
+    _git(repo, "commit", "-q", "-m", "init")
+    # Untracked: Latin-1 text, a file over the limit, and a run root the store created
+    (repo / "notes.txt").write_bytes(b"caf\xe9\n")
+    (repo / "data.bin").write_bytes(bytes(101))
+    make_run_dir(repo / "runs" / "a")
+    (repo / "runs" / "a" / "metrics.jsonl").write_text("{}\n")
+
+    record = provenance.GitProvider().collect(repo)
+    assert re.fullmatch("[0-9a-f]{40}", record.values["sha"])
+    assert record.values["skipped"] == ["data.bin"]
+    patch = record.files[provenance.SOURCE_PATCH]
+    assert b"caf\xe9" in patch
+    assert b"data.bin" not in patch and b"runs/" not in patch
 
 
 # __ System and console _______

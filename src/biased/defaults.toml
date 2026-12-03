@@ -60,6 +60,10 @@ system_interval = 10.0
 job_id_variables = ["SLURM_JOB_ID", "PBS_JOBID", "LSB_JOBID", "JOB_ID"]
 device_variables = ["CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "SLURM_JOB_GPUS"]
 
+[collect.git]
+# Untracked files larger than this many bytes are left out of source.patch and listed in `skipped`
+max_untracked_bytes = 1_000_000
+
 [collect.lock_files]
 # Copied into each segment from the working directory up to the git root
 names = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "conda-lock.yml"]
