@@ -1,5 +1,7 @@
 # biased
 
+A local, file-based run logger for machine learning projects, with a terminal explorer.
+
 ## Installation
 
 ```bash
@@ -26,7 +28,11 @@ with biased.start(config=config, tags=["baseline"], directions={"val/loss": "min
 
 A run is a directory `./runs/<id>/` (`$BIASED_ROOT` moves the root).
 Besides metrics, checkpoints and artifacts, it records the config, provenance (process, git, packages, lock files), system samples and console output.
+The git provenance holds a patch of the uncommitted changes; untracked files larger than `[collect.git] max_untracked_bytes` are only listed.
+A root that biased creates holds a `.gitignore` that keeps it out of git; add a root that existed before to your own `.gitignore`.
+
 A new checkpoint removes the older ones except the latest and, with `monitor`, the best; `keep=[biased.Keep.ALL]` keeps every one.
+`save_checkpoint` copies its source; to save a large checkpoint without a copy, write it to `run.staging(name)` and pass `move=True`.
 
 ### Selecting a checkpoint
 
@@ -39,6 +45,12 @@ with biased.start(run_id=run_id, resume="best") as run:  # an existing id resume
 
 with biased.start(kind="finetune", parents=[biased.Parent(run_id, at=5000)]) as child:
     model.load(child.parents[run_id])
+```
+
+Without `run_id`, a run takes its id from `$BIASED_RUN_ID`, else a new one, so a restarted job with the same variable resumes its run:
+
+```bash
+BIASED_RUN_ID=$(biased id) sbatch --requeue train.sh
 ```
 
 ### Lightning
@@ -68,6 +80,7 @@ run.state, run.reason, run.parents, run.children()
 ### Command line
 
 ```bash
+biased id              # a new run id
 biased ls              # one line per run under ./runs
 biased show <id>       # state, lineage, provenance, summary, files and config
 biased tui             # browse and plot the runs
