@@ -170,7 +170,8 @@ class Explorer(App[None]):
         table.focus()
         for pane in (*self.query(ScrollPane), *self.query(LogView)):
             self.watch(pane, "scroll_y", self._update_header, init=False)
-        self.set_interval(self.settings.poll_interval, self.poll)
+        # Timer callbacks run in their own task; queueing the poll orders it after other messages
+        self.set_interval(self.settings.poll_interval, lambda: self.call_later(self.poll))
 
     def on_resize(self, event: Resize) -> None:
         """Hide the run list on narrow terminals.
