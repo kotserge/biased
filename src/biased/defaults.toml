@@ -120,7 +120,7 @@ interrupted = "yellow"
 dead = "red"
 
 # Chart rows and columns on a page of each chart view, by view title in lower case; fewer charts
-# take fewer until the grid is resized
+# take fewer, rows first, until the grid is resized
 [tui.grids]
 metrics = [3, 3]
 system = [2, 3]

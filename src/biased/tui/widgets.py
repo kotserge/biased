@@ -292,7 +292,8 @@ type Draw = Callable[[Chart, str], None]
 class ChartGrid(Grid):
     """A paged grid of charts, one per name; ``h``/``j``/``k``/``l`` move between charts.
 
-    Until :meth:`resize`, charts that fit on one page take only the rows and columns they need.
+    Until :meth:`resize`, charts that fit on one page take only the rows and columns they need,
+    rows first.
 
     Parameters
     ----------
@@ -349,14 +350,14 @@ class ChartGrid(Grid):
         Returns
         -------
         tuple[int, int]
-            While fitting, as few as hold the charts of a single page, about as many rows as
-            columns; else :attr:`rows` and :attr:`cols`.
+            While fitting, as few as hold the charts of a single page, rows before columns so
+            that charts stay wide; else :attr:`rows` and :attr:`cols`.
         """
         count = max(len(self._names), 1)
         if not self.fit or count >= self.rows * self.cols:
             return self.rows, self.cols
-        rows = math.ceil(count / min(self.cols, count))
-        return rows, math.ceil(count / rows)
+        cols = math.ceil(count / min(self.rows, count))
+        return math.ceil(count / cols), cols
 
     def _apply_shape(self) -> None:
         """Show the grid in :meth:`shape`, hiding the charts outside it."""
