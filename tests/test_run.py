@@ -125,6 +125,21 @@ def test_step_below_the_last_fails(tmp_path: Path) -> None:
             run.log({"loss": 1.0}, step=2)
 
 
+def test_logging_or_saving_outside_the_with_block_fails(tmp_path: Path) -> None:
+    source = tmp_path / "plot.png"
+    source.write_text("plot")
+    run = biased.Run(tmp_path / "runs", probes={})
+    with pytest.raises(RuntimeError, match="is not open"):
+        run.log({"loss": 1.0}, step=1)
+    with run:
+        run.log({"loss": 1.0}, step=1)
+    with pytest.raises(RuntimeError, match="is not open"):
+        run.log({"loss": 0.5}, step=2)
+    with pytest.raises(RuntimeError, match="is not open"):
+        run.save_artifact(source)
+    assert list(biased.load(run.id, tmp_path / "runs").metrics()["step"]) == [1]
+
+
 def test_a_root_the_run_creates_is_ignored_by_git(tmp_path: Path) -> None:
     with biased.start(tmp_path / "runs", probes={}):
         pass

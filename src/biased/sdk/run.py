@@ -355,6 +355,8 @@ class Run:
 
         Raises
         ------
+        RuntimeError
+            Outside the ``with`` block.
         ValueError
             When ``step`` is below the segment's last logged step.
         """  # noqa: DOC502
@@ -416,6 +418,8 @@ class Run:
 
         Raises
         ------
+        RuntimeError
+            Outside the ``with`` block.
         FileExistsError
             When this segment already saved ``name`` at that step.
         ValueError
@@ -459,6 +463,8 @@ class Run:
 
         Raises
         ------
+        RuntimeError
+            Outside the ``with`` block.
         FileExistsError
             When this segment already saved ``name`` at that step.
         """  # noqa: DOC502

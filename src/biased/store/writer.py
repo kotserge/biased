@@ -275,9 +275,12 @@ class RunWriter:
 
         Raises
         ------
+        RuntimeError
+            Before :meth:`open` and after :meth:`finish`.
         ValueError
             When ``step`` is below the segment's last logged step.
-        """
+        """  # noqa: DOC503
+        self._check_open()
         if self._step is not None and step < self._step:
             raise ValueError(f"step {step} is below the last logged step {self._step}")
         record: MetricRecord = {
@@ -322,6 +325,17 @@ class RunWriter:
         self._status["state"], self._status["ended"] = state, now_iso()
         self._status["reason"], self._status["traceback"] = reason, traceback
         self.heartbeat()
+
+    def _check_open(self) -> None:
+        """Fail unless a segment is open, between :meth:`open` and :meth:`finish`.
+
+        Raises
+        ------
+        RuntimeError
+            When none is.
+        """
+        if self._status is None or self._status["state"] != State.RUNNING:
+            raise RuntimeError(f"run {self.id} is not open")
 
     def staging(self, name: str) -> Path:
         """A path under the run directory to write a file to store.
@@ -384,11 +398,14 @@ class RunWriter:
 
         Raises
         ------
+        RuntimeError
+            Before :meth:`open` and after :meth:`finish`.
         FileExistsError
             When this segment already stored ``name`` under ``kind`` at that step.
         ValueError
             When ``monitor`` has no direction, or ``keep`` is empty.
-        """
+        """  # noqa: DOC503
+        self._check_open()
         policy = self._policy(kind, keep)
         if monitor is not None and monitor not in self._directions:
             raise ValueError(f"monitor {monitor} has no direction")
