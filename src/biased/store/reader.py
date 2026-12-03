@@ -161,23 +161,6 @@ class Entry:
         """
         return run_state(self.status, now)
 
-    def matches(self, text: str) -> bool:
-        """Whether ``text`` occurs, case ignored, in the id, kind or a tag.
-
-        Parameters
-        ----------
-        text : str
-            The filter text; empty matches every run.
-
-        Returns
-        -------
-        bool
-            Whether the run matches.
-        """
-        meta = self.meta
-        haystack = " ".join([meta["id"], meta["kind"], *meta["tags"]])
-        return text.lower() in haystack.lower()
-
 
 class Index:
     """The runs under ``root``; :meth:`refresh` adds new runs and re-reads unfinished statuses.

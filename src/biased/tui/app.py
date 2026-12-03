@@ -20,6 +20,7 @@ from textual.widgets import ContentSwitcher, Input, Static
 from biased.core.clock import age
 from biased.core.rules import State
 from biased.store.reader import Index, RunReader
+from biased.tui.search import matcher
 from biased.tui.series import STEP, axes
 from biased.tui.settings import tui
 from biased.tui.views import View, views
@@ -79,7 +80,12 @@ class Explorer(App[None]):
         Binding(
             "escape", "escape", "Close the filter, or move the focus back to the runs", id="escape"
         ),
-        Binding("slash", "filter", "Filter the runs, or the charts of the open view", id="filter"),
+        Binding(
+            "slash",
+            "filter",
+            "Filter the runs, or the charts of the open view, by regex",
+            id="filter",
+        ),
         Binding(
             "space", "toggle_select", "Select the run to overlay it in the charts", id="select"
         ),
@@ -122,7 +128,11 @@ class Explorer(App[None]):
         with Horizontal():
             with Vertical(id="runs-pane"):
                 yield Static(id="runs-header", classes="header")
-                yield Input(placeholder="filter runs", id="runs-filter", classes="filter")
+                yield Input(
+                    placeholder="filter runs: regex over id, kind and tags",
+                    id="runs-filter",
+                    classes="filter",
+                )
                 # Cell colours (the run marks) show on the cursor bar
                 table = RunsTable(
                     cursor_type="row",
@@ -196,7 +206,12 @@ class Explorer(App[None]):
         table = self.query_one(RunsTable)
         table.clear()
         text = self.query_one("#runs-filter", Input).value
-        entries = [e for e in self.index.entries.values() if e.matches(text)]
+        match = matcher(text)
+        entries = [
+            e
+            for e in self.index.entries.values()
+            if any(match(field) for field in (e.id, e.meta["kind"], *e.meta["tags"]))
+        ]
         for entry in reversed(entries):
             table.add_row(*self._cells(entry.id, on_cursor=False), key=entry.id)
         if self.highlighted is not None and self.highlighted in table.rows:

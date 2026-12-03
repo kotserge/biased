@@ -6,6 +6,7 @@ from textual.app import ComposeResult
 from textual.widget import Widget
 from textual.widgets import Input
 
+from biased.tui.search import matcher
 from biased.tui.settings import tui
 from biased.tui.views.base import Context, View
 from biased.tui.widgets import Chart, ChartGrid, Placeholder
@@ -30,7 +31,7 @@ class ChartView(View):
             The filter field, the placeholder, then the chart grid.
         """  # noqa: DOC402, DOC404
         rows, cols = tui().grids[self.key]
-        yield Input(placeholder=f"filter {self.noun}", classes="filter")
+        yield Input(placeholder=f"filter {self.noun}: regex", classes="filter")
         yield Placeholder()
         yield ChartGrid(rows, cols)
 
@@ -104,7 +105,7 @@ class ChartView(View):
         Parameters
         ----------
         names : list[str]
-            Every name; the filter matches a part of a name, case ignored.
+            Every name; the filter is a regular expression searched in each, case ignored.
 
         Returns
         -------
@@ -113,7 +114,8 @@ class ChartView(View):
         """
         field = self.query_one(Input)
         text = field.value
-        kept = [name for name in names if text.lower() in name.lower()]
+        match = matcher(text)
+        kept = [name for name in names if match(name)]
         self.info = "" if len(kept) == len(names) else f" filtered from {len(names)} total"
 
         placeholder = self.query_one(Placeholder)

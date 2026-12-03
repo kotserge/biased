@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 from rich.table import Table
-from textual.widgets import Static
+from textual.widgets import Input, Static
 from toyrun import WAIT, start_toy, wait_for_line
 
 import biased
@@ -97,6 +97,16 @@ async def test_views_and_vim_keys(
         assert 'No metrics match "z" (2 in the shown runs)' in _text(app, "#metrics Placeholder")
         await pilot.press("slash", "backspace", "enter")
         assert not app.query_one("#metrics Placeholder").has_class("-shown")
+        # The filter is a regular expression; one that does not compile matches literally
+        field = app.query_one("#metrics Input", Input)
+        field.value = "^(epoch|lr)$"
+        await pilot.pause()
+        assert "[1-1 of 1 filtered from 2 total]" in _header(app)
+        field.value = "loss("
+        await pilot.pause()
+        assert 'No metrics match "loss("' in _text(app, "#metrics Placeholder")
+        field.value = ""
+        await pilot.pause()
 
         # The overview scrolls with vim keys once it is taller than the terminal
         await pilot.resize_terminal(SIZE[0], 12)
