@@ -148,3 +148,30 @@ def test_a_failed_start_restores_the_console_and_fails_the_run(
     stored = biased.load(run.id, tmp_path)
     assert stored.state is biased.State.FAILED
     assert "no sampler" in run.layout.log(run.host, 0).read_text()
+
+
+def test_a_live_run_refuses_a_second_writer(tmp_path: Path) -> None:
+    run_id = biased.new_id()
+    process = start_toy(tmp_path, run_id, 3, "hang")
+    wait_for_line(process, "hanging")
+    try:
+        with (
+            pytest.raises(RuntimeError, match="is being written by"),
+            biased.Run(tmp_path, run_id=run_id),
+        ):
+            pass
+        # The refused writer left the live run's log alone
+        log = biased.load(run_id, tmp_path).logs()[0].read_text()
+        assert log.count("hanging") == 1 and len(biased.load(run_id, tmp_path).segments) == 1
+    finally:
+        process.kill()
+        process.wait(WAIT)
+
+
+def test_string_parents_hand_on_their_latest_checkpoint(tmp_path: Path) -> None:
+    parent = biased.new_id()
+    assert start_toy(tmp_path, parent, 12, "finish").wait() == 0
+    run = biased.Run(tmp_path, parents=[parent])
+    assert run.parents == [biased.Parent(parent, "files/checkpoint/0/10/step-10.txt")]
+    with pytest.raises(LookupError, match="has no checkpoint"):
+        biased.Run(tmp_path, parents=[biased.Parent(parent, "files/nope.pt")])

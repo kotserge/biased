@@ -27,6 +27,7 @@ from biased.core.layout import layout, root_dir
 from biased.core.rules import Direction, State
 from biased.core.schema import Parent
 from biased.sdk.settings import sdk
+from biased.store.resume import resolve_parents
 from biased.store.settings import store
 from biased.store.writer import RunWriter
 
@@ -59,8 +60,11 @@ class Run:
         else takes a new id. A rank other than 0 must get its id from one of the two.
     kind : str
         What the run does, such as ``train``; fixed when the run is created.
-    parents : Sequence[Parent]
-        The runs this run builds on; fixed when the run is created.
+    parents : Sequence[str | Parent]
+        The runs this run builds on, each with the checkpoint it hands on: the named
+        :class:`~biased.core.schema.Parent` file, else the parent's latest; fixed when the run is
+        created. Resolved on construction, as :attr:`parents`; a parent without a checkpoint,
+        or without the named one, raises ``LookupError``.
     tags : Sequence[str]
         Free labels; fixed when the run is created.
     config : Mapping[str, Any] | None
@@ -95,7 +99,7 @@ class Run:
         *,
         run_id: str | None = None,
         kind: str = "train",
-        parents: Sequence[Parent] = (),
+        parents: Sequence[str | Parent] = (),
         tags: Sequence[str] = (),
         config: Mapping[str, Any] | None = None,
         directions: Mapping[str, str] | None = None,
@@ -118,7 +122,7 @@ class Run:
         self.layout = self.writer.layout
 
         self.kind = kind
-        self._parents = list(parents)
+        self.parents = resolve_parents(root_dir(root), parents)
         self._tags = list(tags)
         self._config = dict(config or {})
         self._directions = {name: str(Direction(d)) for name, d in (directions or {}).items()}
@@ -152,6 +156,9 @@ class Run:
     def __enter__(self) -> Self:
         self.layout.logs.mkdir(parents=True, exist_ok=True)
         self.layout.system.mkdir(exist_ok=True)
+        if self.is_writer:
+            # Before the log is touched: another process may still write this run and its log
+            self.writer.claim()
         with ExitStack() as stack:
             # Unwound in reverse, also when a later step fails: the status before the log closes
             self._handle_sigterm(stack)
@@ -250,7 +257,7 @@ class Run:
         sources = provenance.providers() if self._provenance is None else self._provenance
         self.writer.open(
             kind=self.kind,
-            parents=self._parents,
+            parents=self.parents,
             tags=self._tags,
             directions=self._directions,
             config=self._config,

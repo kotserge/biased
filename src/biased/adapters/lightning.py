@@ -26,7 +26,7 @@ from lightning.pytorch.loggers import Logger as LightningLogger
 from biased.core.layout import layout, root_dir
 from biased.core.schema import Parent
 from biased.sdk.run import Run
-from biased.store.resume import CHECKPOINT, resolve_parents, resume_point
+from biased.store.resume import CHECKPOINT, resume_point
 
 
 def _ranks() -> tuple[int, int]:
@@ -257,13 +257,11 @@ def start(
     root_path = root_dir(root)
     run_id = run_id or os.environ.get(layout().run_id_env)
     resume = resume_point(root_path, run_id, path=resume_from, kind=CHECKPOINT)
-    resolved = resolve_parents(root_path, parents, kind=CHECKPOINT)
-
     run = Run(
         root_path,
         run_id=run_id,
         kind=kind,
-        parents=resolved,
+        parents=parents,
         tags=tags,
         config=config,
         directions=directions,
@@ -276,5 +274,5 @@ def start(
             run=run,
             logger=Logger(run),
             resume_checkpoint=run.dir / resume["path"] if resume else None,
-            parent_checkpoints={p.id: root_path / p.id / str(p.file) for p in resolved},
+            parent_checkpoints={p.id: root_path / p.id / str(p.file) for p in run.parents},
         )

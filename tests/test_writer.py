@@ -1,12 +1,13 @@
 """The store writer on its own: plain calls, no threads, signals, collectors or environment."""
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from biased.core.rules import State
+from biased.core.rules import State, heartbeat_timeout
 from biased.core.schema import Parent, Provenance
 from biased.store.writer import RunWriter
 
@@ -62,3 +63,14 @@ def test_a_resumed_segment_keeps_the_identity(tmp_path: Path) -> None:
     meta = json.loads(second.layout.run.read_text())
     assert (meta["tags"], meta["parents"][0]["id"]) == (["small"], "base")
     assert json.loads(second.layout.segment(1).read_text())["resumed_from"] == 5
+
+
+def test_a_stale_writer_is_taken_over_after_the_heartbeat_timeout(tmp_path: Path) -> None:
+    killed = RunWriter(tmp_path / "r1", "r1")
+    killed.open(**NEW_RUN, provenance={})
+    # No finish and no further heartbeat, as after SIGKILL
+    timeout = heartbeat_timeout(json.loads(killed.layout.status.read_text()))
+    started = time.monotonic()
+    assert RunWriter(tmp_path / "r1", "r1").open(**NEW_RUN, provenance={}) == 1
+    # It waited for the heartbeat to go stale; the first open's write took part of the timeout
+    assert time.monotonic() - started >= timeout / 2

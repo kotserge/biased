@@ -5,6 +5,7 @@ threads, and reads no environment; a frontend (such as :class:`~biased.sdk.run.R
 when to flush and heartbeat, and serialises its calls.
 """
 
+import logging
 import os
 import shutil
 import time
@@ -31,12 +32,15 @@ from biased.core.rules import (
     State,
     plain_value,
     resume_steps,
+    run_state,
     summarize,
     update_summary,
     visible,
 )
 from biased.core.schema import FileRecord, MetricRecord, Parent, Provenance, Status, Summary
 from biased.store.settings import store
+
+logger = logging.getLogger(__name__)
 
 
 class RunWriter:
@@ -69,6 +73,35 @@ class RunWriter:
         """The segment's last logged step, else the step it resumed from."""
         return self._step if self._step is not None else self._resumed_from
 
+    def claim(self) -> None:
+        """Wait until no other process writes the run: its heartbeat goes stale or it ends.
+
+        A writer that was killed stops beating, so this waits at most the heartbeat timeout
+        (``[state]`` ``heartbeat_misses`` heartbeats) plus one heartbeat.
+
+        Raises
+        ------
+        RuntimeError
+            When the run's heartbeat advances while waiting: another process writes it.
+        """
+        status = read_json(self.layout.status)
+        if status is None or run_state(status) is not State.RUNNING:
+            return
+        first = status["heartbeat"]
+        logger.info(
+            "run %s: waiting for the heartbeat of %s:%s to go stale",
+            self.id,
+            status["host"],
+            status["pid"],
+        )
+        while status is not None and run_state(status) is State.RUNNING:
+            if status["heartbeat"] != first:
+                raise RuntimeError(
+                    f"run {self.id} is being written by {status['host']}:{status['pid']}"
+                )
+            time.sleep(status["heartbeat_interval"])
+            status = read_json(self.layout.status)
+
     def open(
         self,
         *,
@@ -81,6 +114,8 @@ class RunWriter:
         provenance: Mapping[str, Provenance],
     ) -> int:
         """Create the run, or resume it, and start its next segment as ``running``.
+
+        Calls :meth:`claim` first.
 
         Parameters
         ----------
@@ -108,7 +143,10 @@ class RunWriter:
         ------
         ValueError
             When a direction is neither ``min`` nor ``max``.
+        RuntimeError
+            When another process writes the run.
         """  # noqa: DOC502
+        self.claim()
         self.dir.mkdir(parents=True, exist_ok=True)
         meta = read_json(self.layout.run)
         if meta is None:
