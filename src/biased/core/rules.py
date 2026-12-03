@@ -1,8 +1,8 @@
-"""The rules of the format: states, directions, metric values, summaries and resume visibility."""
+"""The rules of the format: states, directions, values, summaries, resume visibility, retention."""
 
 import math
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -201,6 +201,113 @@ def visible[T: MetricRecord | FileRecord](
         for record in records
         if record["segment"] >= len(limits) or record["step"] <= limits[record["segment"]]
     ]
+
+
+# __ Retention _______
+
+
+class Keep(StrEnum):
+    """Which stored files of a kind a newer store of that kind leaves."""
+
+    LATEST = "latest"
+    BEST = "best"
+    ALL = "all"
+
+
+def live(records: Sequence[FileRecord]) -> list[FileRecord]:
+    """The stored files of ``files.jsonl`` that no later removal record names.
+
+    Parameters
+    ----------
+    records : Sequence[FileRecord]
+        ``files.jsonl`` objects in stream order, removal records included.
+
+    Returns
+    -------
+    list[FileRecord]
+        The stored files, in the order stored; no removal records.
+    """
+    stored: dict[str, FileRecord] = {}
+    for record in records:
+        if record.get("removed"):
+            stored.pop(record["path"], None)
+        else:
+            stored[record["path"]] = record
+    return list(stored.values())
+
+
+def latest(records: Sequence[FileRecord]) -> FileRecord | None:
+    """The file with the largest step, the later record on a tie.
+
+    Parameters
+    ----------
+    records : Sequence[FileRecord]
+        Stored files in stream order.
+
+    Returns
+    -------
+    FileRecord | None
+        ``None`` for no records.
+    """
+    return max(reversed(records), key=lambda record: record["step"]) if records else None
+
+
+def best_files(
+    records: Sequence[FileRecord], directions: Mapping[str, str]
+) -> dict[str, FileRecord]:
+    """Per monitored metric with a direction, the file stored at its best value.
+
+    Parameters
+    ----------
+    records : Sequence[FileRecord]
+        Stored files in stream order; those without ``monitor`` or with a ``None`` value are
+        skipped.
+    directions : Mapping[str, str]
+        Metric name to ``min`` or ``max``.
+
+    Returns
+    -------
+    dict[str, FileRecord]
+        Metric name to its best file, the earlier on a tie.
+    """
+    best: dict[str, tuple[float, FileRecord]] = {}
+    for record in records:
+        monitor, value = record.get("monitor"), record.get("value")
+        if monitor is None or value is None or monitor not in directions:
+            continue
+        current = best.get(monitor)
+        if current is None or best_of(Direction(directions[monitor]), current[0], value):
+            best[monitor] = (value, record)
+    return {monitor: record for monitor, (_, record) in best.items()}
+
+
+def retained(
+    records: Sequence[FileRecord], keep: Collection[Keep], directions: Mapping[str, str]
+) -> set[str]:
+    """The paths of ``records`` that ``keep`` retains.
+
+    Parameters
+    ----------
+    records : Sequence[FileRecord]
+        The visible stored files of one kind, in stream order.
+    keep : Collection[Keep]
+        The policy; :attr:`Keep.ALL` retains every file.
+    directions : Mapping[str, str]
+        Metric name to ``min`` or ``max``; see :func:`best_files`.
+
+    Returns
+    -------
+    set[str]
+        Paths relative to the run directory, as in ``files.jsonl``.
+    """
+    if Keep.ALL in keep:
+        return {record["path"] for record in records}
+    kept: set[str] = set()
+    if Keep.LATEST in keep and (last := latest(records)) is not None:
+        kept.add(last["path"])
+    if Keep.BEST in keep:
+        kept |= {record["path"] for record in best_files(records, directions).values()}
+    return kept
 
 
 # __ State _______

@@ -5,7 +5,7 @@
 
 [layout]
 # Readers refuse runs written with another version; bump it on any incompatible change
-version = 2
+version = 3
 # The directory of run directories, unless the variable `root_env` names one
 root = "runs"
 root_env = "BIASED_ROOT"
@@ -32,6 +32,11 @@ log_marker = "--- biased start {started} pid {pid} ---"
 [store]
 # Seconds between heartbeats; written into status.json for readers
 heartbeat_interval = 5.0
+
+# Per file kind, the stored files a newer store of that kind leaves: "latest", "best" (the
+# best value of the metric the store monitors), or "all"; kinds not listed keep all
+[store.keep]
+checkpoint = ["latest", "best"]
 
 [sdk]
 # Seconds between flushes of buffered metrics and summary.json

@@ -92,13 +92,20 @@ class MetricRecord(TypedDict):
 
 
 class FileRecord(TypedDict):
-    """One line of ``files.jsonl``; ``path`` is relative to the run directory."""
+    """One line of ``files.jsonl``; ``path`` is relative to the run directory.
+
+    A stored file, or with ``removed`` the removal of the file stored at ``path``.
+    """
 
     segment: int
     step: int
     time: float
     kind: str
     path: str
+    # The metric the file was stored for, and that metric's last value when stored
+    monitor: NotRequired[str]
+    value: NotRequired[Value]
+    removed: NotRequired[bool]
 
 
 class SystemSample(TypedDict):

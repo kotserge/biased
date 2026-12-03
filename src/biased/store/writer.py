@@ -9,7 +9,7 @@ import logging
 import os
 import shutil
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -29,15 +29,19 @@ from biased.core.io import (
 from biased.core.layout import RunLayout, layout
 from biased.core.rules import (
     Direction,
+    Keep,
     State,
+    live,
     plain_value,
     resume_steps,
+    retained,
     run_state,
     summarize,
     update_summary,
     visible,
 )
 from biased.core.schema import FileRecord, MetricRecord, Parent, Provenance, Status, Summary
+from biased.store.reader import run_dirs
 from biased.store.settings import store
 
 logger = logging.getLogger(__name__)
@@ -321,8 +325,14 @@ class RunWriter:
         name: str | None = None,
         step: int | None = None,
         move: bool = False,
+        monitor: str | None = None,
+        keep: Collection[Keep] | None = None,
     ) -> str:
         """Store a file or directory under ``kind``, complete or absent; flushes metrics first.
+
+        Then removes the files of ``kind`` that ``keep`` does not retain (see
+        :func:`~biased.core.rules.retained`), except this one, files another run under the same
+        root names as its parent's, and files of other kinds.
 
         Parameters
         ----------
@@ -336,6 +346,12 @@ class RunWriter:
             The step it belongs to; defaults to :attr:`step`.
         move : bool
             Move instead of copy; ``source`` must not be used afterwards.
+        monitor : str | None
+            A metric with a direction; its last logged value is recorded with the file and
+            decides :attr:`~biased.core.rules.Keep.BEST`.
+        keep : Collection[Keep] | None
+            The files of ``kind`` to retain; ``None`` means ``[store.keep]``, which keeps all
+            files of kinds it does not list.
 
         Returns
         -------
@@ -346,7 +362,12 @@ class RunWriter:
         ------
         FileExistsError
             When this segment already stored ``name`` under ``kind`` at that step.
+        ValueError
+            When ``monitor`` has no direction, or ``keep`` is empty.
         """
+        policy = self._policy(kind, keep)
+        if monitor is not None and monitor not in self._directions:
+            raise ValueError(f"monitor {monitor} has no direction")
         source = Path(source)
         step = self.step if step is None else step
         relative = self.layout.stored(kind, self.segment, step, name or source.name)
@@ -373,5 +394,70 @@ class RunWriter:
             "kind": kind,
             "path": str(relative),
         }
+        if monitor is not None:
+            entry = self._summary.get(monitor)
+            record["monitor"], record["value"] = monitor, entry["last"] if entry else None
         append_jsonl(self.layout.files, [record])
+        self._prune(kind, policy, record["path"])
         return str(relative)
+
+    def _policy(self, kind: str, keep: Collection[Keep] | None) -> frozenset[Keep]:
+        names = store().keep.get(kind, [Keep.ALL]) if keep is None else keep
+        if not names:
+            raise ValueError(f"keep names no files of {kind} to retain")
+        return frozenset(Keep(name) for name in names)
+
+    def _prune(self, kind: str, keep: frozenset[Keep], stored: str) -> None:
+        """Remove the files of ``kind`` that ``keep`` does not retain; see :meth:`store`.
+
+        The removal records are appended before the files are deleted.
+
+        Parameters
+        ----------
+        kind : str
+            The kind just stored.
+        keep : frozenset[Keep]
+            The policy.
+        stored : str
+            The path just stored, always retained.
+        """
+        if Keep.ALL in keep:
+            return
+        files = [record for record in live(read_jsonl(self.layout.files)) if record["kind"] == kind]
+        shown = visible(files, resume_steps(read_segments(self.layout)))
+        kept = retained(shown, keep, self._directions) | {stored}
+        removed = [record for record in files if record["path"] not in kept]
+        if not removed:
+            return
+        handed_on = self._handed_on()
+        removed = [record for record in removed if record["path"] not in handed_on]
+
+        now = time.time()
+        append_jsonl(
+            self.layout.files, [record | {"time": now, "removed": True} for record in removed]
+        )
+        for record in removed:
+            self._delete(self.dir / record["path"])
+
+    def _handed_on(self) -> set[str]:
+        """The files of this run that a run under the same root names as its parent's."""
+        files = set()
+        for directory in run_dirs(self.dir.parent):
+            # Any format version: parents keep their shape across versions
+            meta = read_json(RunLayout(directory).run) or {}
+            for parent in meta.get("parents", []):
+                if parent["id"] == self.id and parent["file"] is not None:
+                    files.add(parent["file"])
+        return files
+
+    def _delete(self, path: Path) -> None:
+        """Delete a stored file or directory, then its parent directories left empty."""
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+        files_dir = self.dir / layout().files_dir
+        for directory in path.parents:
+            if directory == files_dir or any(directory.iterdir()):
+                return
+            directory.rmdir()

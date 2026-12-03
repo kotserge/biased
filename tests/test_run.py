@@ -33,8 +33,9 @@ def test_finished_run_is_plain_files(tmp_path: Path) -> None:
     assert run.state is biased.State.FINISHED
     assert list(run.metrics()["step"]) == list(range(1, 13))
     assert run.summary()["loss"].get("best_step") == 12
-    assert [f["step"] for f in run.files("checkpoint")] == [5, 10]
-    assert (directory / run.files()[0]["path"]).read_text() == "weights at 5\n"
+    # Nothing monitored: the default retention leaves the latest only
+    assert [f["step"] for f in run.files("checkpoint")] == [10]
+    assert (directory / run.files()[0]["path"]).read_text() == "weights at 10\n"
     assert "segment 0 from step 0" in run.logs()[0].read_text()
     assert len(run.system()[host_name()]) >= 2
 
@@ -97,7 +98,7 @@ def test_resume_hides_records_after_the_checkpoint(tmp_path: Path) -> None:
     assert list(metrics["step"]) == list(range(1, 16))
     assert set(metrics[metrics["step"] > 10]["segment"]) == {1}
     assert run.summary()["loss"]["last_step"] == 15
-    assert [f["step"] for f in run.files("checkpoint")] == [5, 10, 15]
+    assert [f["step"] for f in run.files("checkpoint")] == [15]
     log = run.logs()[0].read_text()
     assert log.count("--- biased start") == 2
 

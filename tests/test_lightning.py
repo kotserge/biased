@@ -56,13 +56,14 @@ def test_fit_resume_and_child(tmp_path: Path) -> None:
     run = biased.load(run_id, tmp_path)
     assert run.state is biased.State.FINISHED
     assert list(run.metrics()["step"]) == [1, 2, 3, 4]
-    assert [f["step"] for f in run.files("checkpoint")] == [2, 4]
+    # Nothing monitored: the default retention leaves the latest only
+    assert [f["step"] for f in run.files("checkpoint")] == [4]
 
     _fit(tmp_path, 6, run_id)
     run = biased.load(run_id, tmp_path)
     assert run.resumed_from == [None, 4]
     assert list(run.metrics()["step"]) == [1, 2, 3, 4, 5, 6]
-    assert [f["step"] for f in run.files("checkpoint")] == [2, 4, 6]
+    assert [f["step"] for f in run.files("checkpoint")] == [6]
 
     child = biased.load(_fit(tmp_path, 2, parents=[run_id]), tmp_path)
     latest = run.latest_file("checkpoint")

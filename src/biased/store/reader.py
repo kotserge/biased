@@ -15,7 +15,15 @@ import yaml
 
 from biased.core.io import Tail, read_json, read_segments
 from biased.core.layout import RunLayout, layout, root_dir
-from biased.core.rules import State, names_parent, resume_steps, run_state, visible
+from biased.core.rules import (
+    State,
+    latest,
+    live,
+    names_parent,
+    resume_steps,
+    run_state,
+    visible,
+)
 from biased.core.schema import (
     FileRecord,
     MetricRecord,
@@ -377,7 +385,7 @@ class RunReader:
         return self._visible
 
     def files(self, kind: str | None = None) -> list[FileRecord]:
-        """The visible ``files.jsonl`` objects read so far, of ``kind`` when given.
+        """The visible stored files read so far, of ``kind`` when given; removed files are not.
 
         Parameters
         ----------
@@ -389,7 +397,7 @@ class RunReader:
         list[FileRecord]
             The records in the order stored.
         """
-        records = visible(self._files, self.resumed_from)
+        records = visible(live(self._files), self.resumed_from)
         return [record for record in records if kind is None or record["kind"] == kind]
 
     def latest_file(self, kind: str) -> FileRecord | None:
@@ -405,8 +413,7 @@ class RunReader:
         FileRecord | None
             ``None`` without a visible file of ``kind``.
         """
-        records = self.files(kind)
-        return max(reversed(records), key=lambda r: r["step"]) if records else None
+        return latest(self.files(kind))
 
     def find_file(self, kind: str, path: str | None = None) -> FileRecord | None:
         """The visible file of ``kind`` at ``path`` (as in ``files.jsonl``), else the latest.

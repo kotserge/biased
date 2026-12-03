@@ -11,7 +11,7 @@ import signal
 import threading
 import time
 import traceback
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import FrameType, TracebackType
@@ -24,7 +24,7 @@ from biased.collect.settings import collect
 from biased.core.clock import now_iso
 from biased.core.ids import host_name, new_id
 from biased.core.layout import layout, root_dir
-from biased.core.rules import Direction, State
+from biased.core.rules import Direction, Keep, State
 from biased.core.schema import Parent
 from biased.sdk.settings import sdk
 from biased.store.resume import resolve_parents
@@ -371,8 +371,13 @@ class Run:
         name: str | None = None,
         step: int | None = None,
         move: bool = False,
+        monitor: str | None = None,
+        keep: Collection[Keep] | None = None,
     ) -> str | None:
         """Store a file or directory with the run under ``kind``; it is complete or absent.
+
+        Then removes the older files of ``kind`` that ``keep`` does not retain; see
+        :meth:`~biased.store.writer.RunWriter.store`.
 
         Parameters
         ----------
@@ -386,6 +391,11 @@ class Run:
             The step it belongs to; defaults to :attr:`step`.
         move : bool
             Move instead of copy; ``source`` must not be used afterwards.
+        monitor : str | None
+            A metric with a direction; its last logged value decides
+            :attr:`~biased.core.rules.Keep.BEST`.
+        keep : Collection[Keep] | None
+            The files of ``kind`` to retain; ``None`` means ``[store.keep]``.
 
         Returns
         -------
@@ -396,8 +406,12 @@ class Run:
         ------
         FileExistsError
             When this segment already stored ``name`` under ``kind`` at that step.
+        ValueError
+            When ``monitor`` has no direction, or ``keep`` is empty.
         """  # noqa: DOC502
         if not self.is_writer:
             return None
         with self._lock:
-            return self.writer.store(source, kind, name=name, step=step, move=move)
+            return self.writer.store(
+                source, kind, name=name, step=step, move=move, monitor=monitor, keep=keep
+            )
