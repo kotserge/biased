@@ -1,6 +1,8 @@
 """The collector seams: lookup by name, injected implementations, failures kept out of the run."""
 
+import errno
 import json
+import os
 import re
 import subprocess
 import sys
@@ -201,3 +203,38 @@ def test_the_python_console_tees_sys_streams(tmp_path: Path) -> None:
     capture.stop("trailer\n")
     assert sys.stdout is stdout
     assert log.read_text() == "marker\ncaptured\ntrailer\n"
+
+
+# Starts the descriptor capture in a process whose console is a terminal
+CAPTURED = """
+import os, sys
+from pathlib import Path
+from biased.collect.console import DescriptorConsole
+capture = DescriptorConsole()
+capture.start(Path(sys.argv[1]), "marker\\n")
+print("terminal", os.isatty(1), os.isatty(2), flush=True)
+capture.stop(None)
+"""
+
+
+def test_the_descriptor_console_keeps_a_terminal_a_terminal(tmp_path: Path) -> None:
+    log = tmp_path / "rank0.log"
+    terminal, writer = os.openpty()
+    process = subprocess.Popen(
+        [sys.executable, "-c", CAPTURED, str(log)],
+        stdin=subprocess.DEVNULL,
+        stdout=writer,
+        stderr=writer,
+    )
+    os.close(writer)
+    shown = b""
+    try:
+        while chunk := os.read(terminal, 4096):
+            shown += chunk
+    except OSError as error:
+        # The terminal reads EIO once the process closed it
+        assert error.errno == errno.EIO
+    assert process.wait() == 0
+    os.close(terminal)
+    assert shown == b"terminal True True\r\n"
+    assert log.read_text() == "marker\nterminal True True\n"

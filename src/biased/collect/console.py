@@ -3,14 +3,18 @@
 Built-ins, each still reaching the terminal: ``descriptors`` tees file descriptors 1 and 2, so
 output of C extensions and subprocesses is captured too; ``python`` tees ``sys.stdout`` and
 ``sys.stderr`` only, for hosts where redirecting descriptors misbehaves (such as Jupyter);
-``none`` writes only the marker and the trailer.
+``none`` writes only the marker and the trailer. To the program, a terminal stays a terminal
+under both tees, so colours and progress bars still show.
 """
 
 import contextlib
+import errno
 import logging
 import os
 import sys
+import termios
 import threading
+import tty
 from pathlib import Path
 from typing import IO, TextIO
 
@@ -26,7 +30,11 @@ JOIN_TIMEOUT = 5.0
 
 
 class DescriptorConsole:
-    """Tee file descriptors 1 and 2 into a log from :meth:`start` to :meth:`stop`."""
+    """Tee file descriptors 1 and 2 into a log from :meth:`start` to :meth:`stop`.
+
+    A descriptor that is a terminal is replaced by a pseudo-terminal of the terminal's size at
+    :meth:`start` (a later resize does not reach it), any other by a pipe.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -35,7 +43,7 @@ class DescriptorConsole:
         self._file: IO[bytes] | None = None
 
     def start(self, path: Path, marker: str) -> None:
-        """Append ``marker``, then redirect descriptors 1 and 2 through pipes.
+        """Append ``marker``, then redirect descriptors 1 and 2 through pipes or pseudo-terminals.
 
         Parameters
         ----------
@@ -49,7 +57,7 @@ class DescriptorConsole:
         _flush_python_streams()
         for descriptor in (1, 2):
             self._saved[descriptor] = os.dup(descriptor)
-            read_end, write_end = os.pipe()
+            read_end, write_end = _channel(descriptor)
             os.dup2(write_end, descriptor)
             os.close(write_end)
             thread = threading.Thread(
@@ -67,11 +75,11 @@ class DescriptorConsole:
         Parameters
         ----------
         source : int
-            The read end of the pipe; closed on return.
+            The read end of the pipe or pseudo-terminal; closed on return.
         terminal : int
             The saved descriptor of the original stream.
         """
-        while chunk := os.read(source, CHUNK_BYTES):
+        while chunk := _read(source):
             # The terminal may have gone away; the log still gets the output
             with contextlib.suppress(OSError):
                 os.write(terminal, chunk)
@@ -254,6 +262,57 @@ def console(name: str | None = None) -> Console:
     """
     chosen = collect().console if name is None else name
     return plugins.resolve("consoles", [chosen], CONSOLES)[chosen]()
+
+
+def _channel(descriptor: int) -> tuple[int, int]:
+    """A read end and a write end to put in place of ``descriptor``.
+
+    Parameters
+    ----------
+    descriptor : int
+        An open descriptor.
+
+    Returns
+    -------
+    tuple[int, int]
+        A pseudo-terminal of the same size when ``descriptor`` is a terminal, else a pipe.
+    """
+    if not os.isatty(descriptor):
+        return os.pipe()
+    read_end, write_end = os.openpty()
+    termios.tcsetwinsize(write_end, termios.tcgetwinsize(descriptor))
+    attributes = termios.tcgetattr(write_end)
+    # No output processing, so a newline reaches the log as a newline, not CR LF
+    attributes[tty.OFLAG] &= ~termios.OPOST
+    termios.tcsetattr(write_end, termios.TCSANOW, attributes)
+    return read_end, write_end
+
+
+def _read(source: int) -> bytes:
+    """The next chunk of ``source``.
+
+    Parameters
+    ----------
+    source : int
+        The read end of a pipe or pseudo-terminal.
+
+    Returns
+    -------
+    bytes
+        Empty once every writer closed it.
+
+    Raises
+    ------
+    OSError
+        On a failure other than a closed pseudo-terminal.
+    """
+    try:
+        return os.read(source, CHUNK_BYTES)
+    except OSError as error:
+        # A pseudo-terminal whose writers all closed fails with EIO instead of reading empty
+        if error.errno == errno.EIO:
+            return b""
+        raise
 
 
 def _flush_python_streams() -> None:
