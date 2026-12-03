@@ -1,14 +1,13 @@
 """The overview."""
 
+import textwrap
 from collections.abc import Mapping
 from typing import Any
 
-from rich.console import Group, RenderableType
-from rich.table import Table
 from rich.text import Text
 from textual.app import ComposeResult
+from textual.geometry import Size
 from textual.widget import Widget
-from textual.widgets import Static
 
 from biased.sdk.query import StoredRun, describe, flatten
 from biased.tui.settings import tui
@@ -16,6 +15,10 @@ from biased.tui.views.base import Context, View, line_range
 from biased.tui.widgets import ScrollPane
 
 ELLIPSIS = "..."
+# Columns between a key and its value
+GAP = 2
+# Values fold to at least this many columns, however narrow the pane
+MIN_VALUE_WIDTH = 10
 
 
 def shorten(key: str, width: int) -> str:
@@ -40,10 +43,32 @@ def shorten(key: str, width: int) -> str:
     return key[:head] + ELLIPSIS + key[len(key) - tail :]
 
 
-def section(title: str, values: Mapping[str, Any]) -> list[RenderableType]:
-    """A section header and its key-value grid; long values wrap within their column.
+def fold(text: str, width: int) -> list[str]:
+    """The lines of ``text``, each folded to ``width`` characters at spaces, else mid-word.
 
-    Key columns fit the longest key, up to ``[tui.overview]`` ``max_key_width``.
+    Parameters
+    ----------
+    text : str
+        The text; its own line breaks and indentation are kept.
+    width : int
+        The most characters per line; positive.
+
+    Returns
+    -------
+    list[str]
+        At least one line.
+    """
+    lines = []
+    for line in text.splitlines() or [""]:
+        lines += textwrap.wrap(line, width, break_on_hyphens=False) or [""]
+    return lines
+
+
+def section(title: str, values: Mapping[str, Any], width: int) -> Text:
+    """A section header, its keys and values, and a blank line, as lines of at most ``width``.
+
+    Key columns fit the longest key, up to ``[tui.overview]`` ``max_key_width``; values fold
+    within their column.
 
     Parameters
     ----------
@@ -51,22 +76,113 @@ def section(title: str, values: Mapping[str, Any]) -> list[RenderableType]:
         The section header.
     values : Mapping[str, Any]
         Key to value; list values are shown comma-separated.
+    width : int
+        The columns available.
 
     Returns
     -------
-    list[RenderableType]
-        The header, the grid and a blank line.
+    Text
+        One line per row; a folded value continues under its first line.
     """
-    header = Text(title, style="bold")
-    header.append(f" [{len(values)} items]", style="dim")
-    width = min(max((len(key) for key in values), default=0), tui().overview.max_key_width)
-    grid = Table.grid(padding=(0, 2))
-    grid.add_column(width=width, no_wrap=True, style="dim")
-    grid.add_column(overflow="fold")
+    text = Text(title, style="bold")
+    text.append(f" [{len(values)} items]\n", style="dim")
+    key_width = min(max((len(key) for key in values), default=0), tui().overview.max_key_width)
+    value_width = max(width - key_width - GAP, MIN_VALUE_WIDTH)
     for key, value in values.items():
         shown = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
-        grid.add_row(shorten(key, width), Text(shown))
-    return [header, grid, Text()]
+        first, *rest = fold(shown, value_width)
+        text.append(shorten(key, key_width).ljust(key_width), style="dim")
+        text.append(" " * GAP + first + "\n")
+        for line in rest:
+            text.append(" " * (key_width + GAP) + line + "\n")
+    text.append("\n")
+    return text
+
+
+class OverviewText(Widget):
+    """The overview's sections, folded to the widget's width; its text can be selected.
+
+    The text is plain lines rather than a Rich table, as Textual only selects in text.
+
+    Parameters
+    ----------
+    id : str
+        The widget id.
+    """
+
+    DEFAULT_CSS = "OverviewText { height: auto; }"
+
+    def __init__(self, *, id: str) -> None:  # noqa: A002
+        super().__init__(id=id)
+        self._sections: list[tuple[str, Mapping[str, Any]]] = []
+        self._traceback: str | None = None
+
+    def show(self, sections: list[tuple[str, Mapping[str, Any]]], traceback: str | None) -> None:
+        """Show ``sections``, then ``traceback`` if any; no sections shows ``no run``.
+
+        Parameters
+        ----------
+        sections : list[tuple[str, Mapping[str, Any]]]
+            Titles and their key-value rows.
+        traceback : str | None
+            A failed run's traceback.
+        """
+        self._sections, self._traceback = sections, traceback
+        self.refresh(layout=True)
+
+    def text(self, width: int) -> Text:
+        """The overview as lines of at most ``width`` characters.
+
+        Parameters
+        ----------
+        width : int
+            The columns available.
+
+        Returns
+        -------
+        Text
+            Without trailing line break; ``no run`` without sections.
+        """
+        if not self._sections:
+            return Text("no run")
+        text = Text()
+        for title, values in self._sections:
+            text += section(title, values, width)
+        if self._traceback:
+            text.append("Traceback\n", style="bold")
+            lines = fold(self._traceback, max(width, MIN_VALUE_WIDTH))
+            text.append("\n".join(lines), style="red")
+        text.rstrip()
+        return text
+
+    def render(self) -> Text:
+        """The overview at the widget's width.
+
+        Returns
+        -------
+        Text
+            As from :meth:`text`.
+        """
+        return self.text(self.size.width)
+
+    def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
+        """The overview's lines at ``width``.
+
+        Parameters
+        ----------
+        container : Size
+            The container's size; unused.
+        viewport : Size
+            The viewport's size; unused.
+        width : int
+            The content width.
+
+        Returns
+        -------
+        int
+            The number of lines.
+        """
+        return len(self.text(width).plain.splitlines())
 
 
 class OverviewView(View):
@@ -83,7 +199,7 @@ class OverviewView(View):
             A scroll pane holding the text.
         """  # noqa: DOC402, DOC404
         with ScrollPane():
-            yield Static(id="overview-text")
+            yield OverviewText(id="overview-text")
 
     def body(self) -> Widget:
         """The scroll pane.
@@ -113,9 +229,9 @@ class OverviewView(View):
         context : Context
             What the app has read so far.
         """
-        widget = self.query_one("#overview-text", Static)
+        widget = self.query_one(OverviewText)
         if context.highlighted is None:
-            widget.update("no run")
+            widget.show([], None)
             return
         run = StoredRun(context.root / context.highlighted)
         description = describe(run, context.index.children(context.highlighted))
@@ -124,12 +240,10 @@ class OverviewView(View):
 
         run_values = {k: v for k, v in description.items() if not isinstance(v, dict)}
         run_values["parents"] = [parent["id"] for parent in run_values["parents"]]
-        parts = section("Run", run_values)
+        sections: list[tuple[str, Mapping[str, Any]]] = [("Run", run_values)]
         for key, value in description.items():
             if isinstance(value, dict):
-                parts += section(key.capitalize(), flatten(value))
-        parts += section("Files", {str(n): path for n, path in enumerate(files)})
-        if traceback:
-            parts += [Text("Traceback", style="bold"), Text(traceback, style="red")]
-        widget.update(Group(*parts))
+                sections.append((key.capitalize(), flatten(value)))
+        sections.append(("Files", {str(n): path for n, path in enumerate(files)}))
+        widget.show(sections, traceback)
         self.info = context.highlighted

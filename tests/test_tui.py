@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
-from rich.table import Table
+from textual.geometry import Offset
+from textual.selection import Selection
 from textual.widgets import Input, Static
 from toyrun import WAIT, start_toy, wait_for_line
 
@@ -22,7 +23,7 @@ from biased.tui.app import Explorer, terminal_theme
 from biased.tui.logtext import as_terminal_shows
 from biased.tui.settings import tui
 from biased.tui.views.metrics import MetricsView
-from biased.tui.views.overview import OverviewView, section, shorten
+from biased.tui.views.overview import OverviewText, OverviewView, section, shorten
 from biased.tui.views.system import SystemView
 from biased.tui.widgets import ChartGrid, HelpScreen, LogView, RunsTable, ScrollPane
 
@@ -64,7 +65,17 @@ async def test_views_and_vim_keys(
         # The newest run is listed first and highlighted; the overview opens first
         assert app.highlighted == two_runs[1]
         assert isinstance(app.view, OverviewView)
-        assert two_runs[1] in _text(app, "#overview-text")
+        overview = app.query_one(OverviewText)
+        assert two_runs[1] in overview.text(overview.size.width).plain
+
+        # The overview's text can be selected and copied, such as the run id
+        lines = overview.text(overview.size.width).plain.splitlines()
+        row = next(n for n, line in enumerate(lines) if two_runs[1] in line)
+        column = lines[row].index(two_runs[1])
+        end = Offset(column + len(two_runs[1]), row)
+        app.screen.selections = {overview: Selection(Offset(column, row), end)}
+        await pilot.press("ctrl+c")
+        assert app.clipboard == two_runs[1]
 
         await pilot.press("tab")
         assert isinstance(app.view, MetricsView)
@@ -149,13 +160,12 @@ async def test_views_and_vim_keys(
 
 
 def test_long_overview_values_wrap_in_their_column() -> None:
-    _, grid, _ = section("Run", {"argv": "word " * 30})
-    assert isinstance(grid, Table)
-    console = Console(width=60, file=io.StringIO(), record=True)
-    console.print(grid)
-    lines = console.export_text().splitlines()
-    assert len(lines) > 1
-    assert all(line.startswith(" " * len("argv  ")) for line in lines[1:])
+    lines = section("Run", {"argv": "word " * 30}, 60).plain.splitlines()
+    rows = lines[1:-1]
+    assert len(rows) > 1
+    assert all(len(line) <= 60 for line in lines)
+    assert rows[0].startswith("argv  word")
+    assert all(line.startswith(" " * len("argv  ")) for line in rows[1:])
 
 
 def test_long_overview_keys_keep_both_ends() -> None:
