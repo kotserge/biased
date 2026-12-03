@@ -29,7 +29,7 @@ from biased.core.schema import At, Parent
 from biased.sdk.settings import sdk
 from biased.store.resume import resolve_parents, resume_point
 from biased.store.settings import store
-from biased.store.writer import RunWriter
+from biased.store.writer import RunWriter, make_run_dir
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +168,8 @@ class Run:
     # __ Lifecycle _______
 
     def __enter__(self) -> Self:
-        self.layout.logs.mkdir(parents=True, exist_ok=True)
+        make_run_dir(self.dir)
+        self.layout.logs.mkdir(exist_ok=True)
         self.layout.system.mkdir(exist_ok=True)
         if self.is_writer:
             # Before the log is touched: another process may still write this run and its log

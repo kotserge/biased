@@ -46,6 +46,28 @@ from biased.store.settings import store
 
 logger = logging.getLogger(__name__)
 
+# The .gitignore of a root that make_run_dir creates: git leaves every run directory out
+ROOT_GITIGNORE = "# Created by biased\n*\n"
+
+
+def make_run_dir(path: Path) -> None:
+    """Create the run directory ``path``; a root it creates holds :data:`ROOT_GITIGNORE`.
+
+    A root that exists already is left as it is.
+
+    Parameters
+    ----------
+    path : Path
+        A run directory, whose parent is the root.
+    """
+    try:
+        path.parent.mkdir(parents=True)
+    except FileExistsError:
+        pass
+    else:
+        (path.parent / ".gitignore").write_text(ROOT_GITIGNORE)
+    path.mkdir(exist_ok=True)
+
 
 class RunWriter:
     """Create or resume the run ``run_id`` in ``dir``; :meth:`open` starts a segment.
@@ -152,7 +174,7 @@ class RunWriter:
             When another process writes the run.
         """  # noqa: DOC502
         self.claim()
-        self.dir.mkdir(parents=True, exist_ok=True)
+        make_run_dir(self.dir)
         meta = read_json(self.layout.run)
         if meta is None:
             self.kind = kind
@@ -314,6 +336,7 @@ class RunWriter:
         Path
             In the staging directory, which exists; the path itself is not created.
         """
+        make_run_dir(self.dir)
         directory = self.layout.staging
         directory.mkdir(parents=True, exist_ok=True)
         return directory / name

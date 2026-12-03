@@ -17,6 +17,7 @@ from biased.collect.system import Sampler
 from biased.core.ids import host_name
 from biased.core.rules import heartbeat_timeout, resolve_state
 from biased.store.reader import read_run
+from biased.store.writer import ROOT_GITIGNORE
 
 
 def test_finished_run_is_plain_files(tmp_path: Path) -> None:
@@ -122,6 +123,16 @@ def test_step_below_the_last_fails(tmp_path: Path) -> None:
         run.log({"loss": 1.0}, step=3)
         with pytest.raises(ValueError, match="below the last logged step"):
             run.log({"loss": 1.0}, step=2)
+
+
+def test_a_root_the_run_creates_is_ignored_by_git(tmp_path: Path) -> None:
+    with biased.start(tmp_path / "runs", probes={}):
+        pass
+    with biased.start(tmp_path, probes={}):
+        pass
+    assert (tmp_path / "runs" / ".gitignore").read_text() == ROOT_GITIGNORE
+    assert not (tmp_path / ".gitignore").exists()
+    assert len(biased.runs(tmp_path / "runs")) == 1
 
 
 def test_cli_lists_and_shows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
