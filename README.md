@@ -83,6 +83,7 @@ run.state, run.reason, run.parents, run.children()
 biased id              # a new run id
 biased ls              # one line per run under ./runs
 biased show <id>       # state, lineage, provenance, summary, files and config
+biased rm <id>...      # delete runs, after a confirmation (-y skips it, -f allows orphaning children)
 biased tui             # browse and plot the runs
 ```
 

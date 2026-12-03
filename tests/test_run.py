@@ -179,6 +179,40 @@ def test_cli_lists_and_shows(tmp_path: Path, capsys: pytest.CaptureFixture[str])
         cli_main(["ls", "--root", str(tmp_path / "missing")])
 
 
+def test_cli_rm_deletes_after_confirmation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parent = biased.new_id()
+    assert start_toy(tmp_path, parent, 12, "finish").wait() == 0
+    with biased.start(tmp_path, parents=[parent]) as child:
+        root = ["--root", str(tmp_path)]
+        # A live run and a parent whose child stays are refused before anything is asked
+        with pytest.raises(SystemExit, match=f"{child.id} is running"):
+            cli_main(["rm", child.id, *root])
+    with pytest.raises(SystemExit, match=f"hands checkpoints on to {child.id}"):
+        cli_main(["rm", parent, *root])
+
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    with pytest.raises(SystemExit, match="nothing deleted"):
+        cli_main(["rm", parent, child.id, *root])
+    assert (tmp_path / parent).is_dir()
+
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    cli_main(["rm", parent[-8:], child.id, *root])
+    assert not (tmp_path / parent).exists() and not (tmp_path / child.id).exists()
+
+    # --force deletes a parent and leaves its child
+    parent = biased.new_id()
+    assert start_toy(tmp_path, parent, 12, "finish").wait() == 0
+    with biased.start(tmp_path, parents=[parent]) as kept:
+        pass
+    cli_main(["rm", parent, "--force", "--yes", *root])
+    assert not (tmp_path / parent).exists() and (tmp_path / kept.id).is_dir()
+    capsys.readouterr()
+    cli_main(["ls", *root])
+    assert parent not in capsys.readouterr().out
+
+
 def test_a_failed_start_restores_the_console_and_fails_the_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
