@@ -3,7 +3,7 @@
 ## Installation
 
 ```bash
-uv add "biased[tui] @ git+ssh://git@gitlab.kotchourko.space:2222/machine-learning/biased.git@v0.1.0"
+uv add "biased[tui] @ git+ssh://git@gitlab.kotchourko.space:2222/machine-learning/biased.git@v0.2.0"
 ```
 
 Extras: `tui` (the terminal explorer), `lightning` (the Lightning adapter), `nvidia` (GPU samples through NVML).

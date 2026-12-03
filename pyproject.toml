@@ -1,6 +1,6 @@
 [project]
 name = "biased"
-version = "0.1.0"
+version = "0.2.0"
 description = "A local, file-based run logger for machine learning projects, with a terminal explorer."
 requires-python = ">=3.12"
 dependencies = [
