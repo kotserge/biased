@@ -2,6 +2,8 @@
 
 import io
 import json
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -35,6 +37,7 @@ from biased.tui.widgets import (
 )
 
 SIZE = (180, 50)
+DEMO = Path(__file__).with_name("demo.py")
 
 
 def _text(app: Explorer, selector: str, width: int = SIZE[0]) -> str:
@@ -202,6 +205,14 @@ async def test_a_long_status_line_ends_in_an_ellipsis_apart_from_the_help(tmp_pa
         status = app.query_one("#status-left", Static)
         line = status.render_lines(Region(0, 0, status.outer_size.width, 1))[0].text
         assert line.endswith("\u2026  ")
+
+
+def test_the_demo_records_a_sweep_a_failure_and_a_finetune(tmp_path: Path) -> None:
+    subprocess.run([sys.executable, str(DEMO), str(tmp_path)], check=True, capture_output=True)
+    table = biased.runs(tmp_path)
+    assert list(table["state"]) == ["finished"] * 3 + ["failed", "finished"]
+    finetune = table.iloc[-1]
+    assert finetune["kind"] == "finetune" and finetune["parents"] == [table["id"].iloc[0]]
 
 
 def test_charts_draw_runs_in_their_terminal_colour_numbers() -> None:
