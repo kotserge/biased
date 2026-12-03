@@ -12,9 +12,9 @@ from toyrun import WAIT, start_toy, wait_for_line
 
 import biased
 from biased.cli import main as cli_main
+from biased.collect.system import Sampler
 from biased.core.ids import host_name
 from biased.core.rules import heartbeat_timeout, resolve_state
-from biased.write.system import Sampler
 
 
 def test_finished_run_is_plain_files(tmp_path: Path) -> None:

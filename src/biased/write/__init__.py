@@ -1,1 +1,1 @@
-"""The writer: a run, its log capture, system sampler and provenance."""
+"""The writer: a run opened as a context manager."""
