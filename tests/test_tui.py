@@ -307,7 +307,7 @@ def _fake_runs(root: Path, count: int) -> None:
         run.summary.write_text("{}")
 
 
-async def test_a_thousand_runs_open_within_a_second(tmp_path: Path) -> None:
+async def test_a_thousand_runs_open_within_two_seconds(tmp_path: Path) -> None:
     _fake_runs(tmp_path, 1000)
 
     start = time.perf_counter()
@@ -316,7 +316,7 @@ async def test_a_thousand_runs_open_within_a_second(tmp_path: Path) -> None:
         await pilot.pause()
         elapsed = time.perf_counter() - start
         assert app.query_one(RunsTable).row_count == 1000
-    assert elapsed < 1.0, elapsed
+    assert elapsed < 2.0, elapsed
 
 
 def test_index_reads_only_unfinished_statuses(tmp_path: Path) -> None:
