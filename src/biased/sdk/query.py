@@ -14,7 +14,7 @@ import pandas as pd
 
 from biased.core.rules import FileKind, State, select
 from biased.core.schema import At, FileRecord, Summary, Value
-from biased.store.reader import RunReader, children, find_dir, read_run, run_dirs
+from biased.store.reader import RunReader, children, existing_root, find_dir, read_run, run_dirs
 
 # The fields of status.json that describe() shows
 STATUS_KEYS = ("segment", "host", "reason", "ended")
@@ -316,6 +316,8 @@ def load(ref: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
     ------
     LookupError
         When no id equals ``ref`` and not exactly one contains it; lists the matches.
+    FileNotFoundError
+        When the root does not exist.
     ValueError
         When the run was written in another format version than ``[layout]`` names.
     """  # noqa: DOC502
@@ -378,9 +380,14 @@ def runs(root: str | os.PathLike[str] | None = None) -> pd.DataFrame:
     -------
     pd.DataFrame
         Empty without runs.
-    """
+
+    Raises
+    ------
+    FileNotFoundError
+        When the root does not exist.
+    """  # noqa: DOC502
     rows = []
-    for path in run_dirs(root):
+    for path in run_dirs(existing_root(root)):
         run = read_run(path)
         meta = run.meta
         rows.append(

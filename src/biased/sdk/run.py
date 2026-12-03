@@ -61,8 +61,9 @@ class Run:
     kind : str
         What the run does, such as ``train``; fixed when the run is created.
     parents : Sequence[str | Parent]
-        The runs a new run builds on: ids, which hand on their latest checkpoint, or
-        :class:`~biased.core.schema.Parent` with ``at``; fixed when the run is created.
+        The runs a new run builds on: ids or unique parts of them, which hand on their latest
+        checkpoint, or :class:`~biased.core.schema.Parent` with ``at``; fixed when the run is
+        created.
     tags : Sequence[str]
         Free labels; fixed when the run is created.
     config : Mapping[str, Any] | None
@@ -91,7 +92,10 @@ class Run:
         On a rank other than 0 without an id, or for a ``resume`` or ``at`` that is not a
         selector.
     LookupError
-        When ``resume`` or a parent's ``at`` selects no checkpoint, or a parent does not exist.
+        When ``resume`` or a parent's ``at`` selects no checkpoint, or a parent's id matches no
+        run or several.
+    FileNotFoundError
+        With parents, when ``root`` does not exist.
     """
 
     def __init__(

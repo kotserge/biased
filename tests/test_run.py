@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import signal
 import time
 from pathlib import Path
@@ -150,6 +151,14 @@ def test_a_root_the_run_creates_is_ignored_by_git(tmp_path: Path) -> None:
     assert len(biased.runs(tmp_path / "runs")) == 1
 
 
+def test_reading_a_missing_root_names_it(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    with pytest.raises(FileNotFoundError, match=re.escape(f"no run directory at {missing}")):
+        biased.runs(missing)
+    with pytest.raises(FileNotFoundError, match="no run directory"):
+        biased.load("a1", missing)
+
+
 def test_cli_lists_and_shows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     run_id = biased.new_id()
     assert start_toy(tmp_path, run_id, 5, "finish").wait() == 0
@@ -160,6 +169,11 @@ def test_cli_lists_and_shows(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     shown = yaml.safe_load(capsys.readouterr().out)
     assert shown["state"] == "finished"
     assert shown["config"]["model"]["depth"] == 2
+    # A failed lookup exits with its message rather than a traceback
+    with pytest.raises(SystemExit, match=r"^biased: 0 runs match 'nope'"):
+        cli_main(["show", "nope", "--root", str(tmp_path)])
+    with pytest.raises(SystemExit, match=r"^biased: no run directory"):
+        cli_main(["ls", "--root", str(tmp_path / "missing")])
 
 
 def test_a_failed_start_restores_the_console_and_fails_the_run(
@@ -204,12 +218,13 @@ def test_parents_hand_on_the_checkpoint_at_selects(tmp_path: Path) -> None:
     run = biased.start(tmp_path, parents=[parent])
     assert run.parents == {parent: checkpoint}
     assert biased.start(tmp_path, parents=[biased.Parent(parent, at=10)]).parents == run.parents
+    assert biased.start(tmp_path, parents=[parent[-8:]]).parents == run.parents
     with pytest.raises(LookupError, match="none at 5"):
         biased.start(tmp_path, parents=[biased.Parent(parent, at=5)])
     first: Any = "first"
     with pytest.raises(ValueError, match="unsupported at"):
         biased.start(tmp_path, parents=[biased.Parent(parent, at=first)])
-    with pytest.raises(LookupError, match="does not exist"):
+    with pytest.raises(LookupError, match="0 runs match 'nope'"):
         biased.start(tmp_path, parents=["nope"])
 
 

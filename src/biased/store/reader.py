@@ -43,6 +43,31 @@ TERMINAL = (State.FINISHED, State.FAILED, State.INTERRUPTED)
 # __ Runs under a root _______
 
 
+def existing_root(root: str | os.PathLike[str] | None = None) -> Path:
+    """The directory of run directories, which must exist.
+
+    Parameters
+    ----------
+    root : str | os.PathLike[str] | None
+        The directory of run directories; ``None`` as for :func:`~biased.core.layout.root_dir`.
+
+    Returns
+    -------
+    Path
+        As :func:`~biased.core.layout.root_dir` gives it.
+
+    Raises
+    ------
+    FileNotFoundError
+        When it does not exist; the message names it as an absolute path.
+    """
+    directory = root_dir(root)
+    if not directory.is_dir():
+        hint = f"pass the root or set ${layout().root_env}"
+        raise FileNotFoundError(f"no run directory at {directory.absolute()}: {hint}")
+    return directory
+
+
 def run_dirs(root: str | os.PathLike[str] | None = None) -> Iterator[Path]:
     """Every run directory under ``root`` (see :func:`~biased.core.layout.root_dir`).
 
@@ -110,15 +135,18 @@ def find_dir(text: str, root: str | os.PathLike[str] | None = None) -> Path:
     ------
     LookupError
         When no id equals ``text`` and not exactly one contains it; lists the matches.
-    """
-    paths = list(run_dirs(root))
+    FileNotFoundError
+        When the root does not exist.
+    """  # noqa: DOC503
+    directory = existing_root(root)
+    paths = list(run_dirs(directory))
     for path in paths:
         if path.name == text:
             return path
     matches = [path for path in paths if text in path.name]
     if len(matches) != 1:
         names = "".join(f"\n  {path.name}" for path in matches)
-        raise LookupError(f"{len(matches)} runs match {text!r}{names}")
+        raise LookupError(f"{len(matches)} runs match {text!r} under {directory.absolute()}{names}")
     return matches[0]
 
 

@@ -4,7 +4,7 @@ import argparse
 
 import yaml
 
-from biased.cli.common import Commands, root_option
+from biased.cli.common import Commands, lookup_errors, root_option
 from biased.sdk.query import describe
 from biased.store.reader import children, find_dir, read_run
 
@@ -29,8 +29,15 @@ def run(args: argparse.Namespace) -> None:
     ----------
     args : argparse.Namespace
         The parsed arguments: ``id`` and ``root``.
-    """
-    stored = read_run(find_dir(args.id, args.root))
+
+    Raises
+    ------
+    SystemExit
+        When the root or the run does not exist.
+    """  # noqa: DOC502
+    with lookup_errors():
+        directory = find_dir(args.id, args.root)
+    stored = read_run(directory)
     description = describe(stored, children(stored.id, args.root))
     traceback = description.pop("traceback")
     print(yaml.safe_dump(description, sort_keys=False), end="")

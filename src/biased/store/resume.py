@@ -9,7 +9,7 @@ from pathlib import Path
 from biased.core.layout import RunLayout
 from biased.core.rules import FileKind
 from biased.core.schema import At, FileRecord, Parent
-from biased.store.reader import read_run
+from biased.store.reader import find_dir, read_run
 
 
 def resume_point(root: Path, run_id: str, at: At) -> FileRecord | None:
@@ -53,25 +53,28 @@ def resolve_parents(root: Path, parents: Sequence[str | Parent]) -> dict[str, st
     root : Path
         The directory of run directories.
     parents : Sequence[str | Parent]
-        Parent ids (``at="latest"``), or :class:`~biased.core.schema.Parent`.
+        Parent ids or unique parts of them (``at="latest"``), or
+        :class:`~biased.core.schema.Parent`.
 
     Returns
     -------
     dict[str, str]
-        Parent id to its checkpoint relative to the parent's run directory, in order.
+        Each parent's full id to its checkpoint relative to its run directory, in order.
 
     Raises
     ------
     LookupError
-        When a parent does not exist, or ``at`` selects none of its checkpoints.
+        When a parent's id matches no run or several, or ``at`` selects none of its
+        checkpoints.
+    FileNotFoundError
+        When ``root`` does not exist.
     ValueError
         When an ``at`` is not a selector, or ``"best"`` is ambiguous.
     """  # noqa: DOC502
     resolved = {}
     for parent in parents:
         parent = Parent(parent) if isinstance(parent, str) else parent
-        directory = root / parent.id
-        if not RunLayout(directory).run.is_file():
-            raise LookupError(f"parent {parent.id} does not exist under {root}")
-        resolved[parent.id] = read_run(directory).select(FileKind.CHECKPOINT, parent.at)["path"]
+        directory = find_dir(parent.id, root)
+        at = parent.at
+        resolved[directory.name] = read_run(directory).select(FileKind.CHECKPOINT, at)["path"]
     return resolved

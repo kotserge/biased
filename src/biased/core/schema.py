@@ -17,6 +17,7 @@ type At = int | Literal["latest", "best"]
 class Parent:
     """A run a new run builds on, and which of its checkpoints it hands on."""
 
+    # The run id or a unique part of it
     id: str
     at: At = "latest"
 

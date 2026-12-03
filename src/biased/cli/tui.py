@@ -2,8 +2,8 @@
 
 import argparse
 
-from biased.cli.common import Commands, root_option
-from biased.core.layout import root_dir
+from biased.cli.common import Commands, lookup_errors, root_option
+from biased.store.reader import existing_root
 
 # The top-level modules of the tui extra (rich comes with textual)
 TUI_MODULES = ("textual", "textual_plotext", "rich")
@@ -32,7 +32,7 @@ def run(args: argparse.Namespace) -> None:
     Raises
     ------
     SystemExit
-        Without the ``tui`` extra installed.
+        Without the ``tui`` extra installed, or when the root does not exist.
     ModuleNotFoundError
         When another module is missing.
     """
@@ -44,4 +44,6 @@ def run(args: argparse.Namespace) -> None:
             raise
         raise SystemExit("biased tui needs the tui extra: install biased[tui]") from error
 
-    Explorer(root_dir(args.root)).run()
+    with lookup_errors():
+        root = existing_root(args.root)
+    Explorer(root).run()

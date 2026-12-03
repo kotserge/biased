@@ -2,10 +2,9 @@
 
 import argparse
 
-from biased.cli.common import Commands, root_option
+from biased.cli.common import Commands, lookup_errors, root_option
 from biased.core.clock import age
-from biased.core.layout import root_dir
-from biased.store.reader import Index
+from biased.store.reader import Index, existing_root
 
 HEADER = ("ID", "KIND", "STATE", "AGE", "TAGS")
 
@@ -29,8 +28,14 @@ def run(args: argparse.Namespace) -> None:
     ----------
     args : argparse.Namespace
         The parsed arguments: ``root``.
-    """
-    index = Index(root_dir(args.root))
+
+    Raises
+    ------
+    SystemExit
+        When the root does not exist.
+    """  # noqa: DOC502
+    with lookup_errors():
+        index = Index(existing_root(args.root))
     index.refresh()
     rows: list[tuple[str, ...]] = [HEADER]
     for entry in index.entries.values():
