@@ -119,7 +119,8 @@ failed = "bold red"
 interrupted = "yellow"
 dead = "red"
 
-# Initial chart rows and columns of each chart view, by view title in lower case
+# Chart rows and columns on a page of each chart view, by view title in lower case; fewer charts
+# take fewer until the grid is resized
 [tui.grids]
 metrics = [3, 3]
 system = [2, 3]

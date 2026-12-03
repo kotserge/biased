@@ -292,12 +292,14 @@ type Draw = Callable[[Chart, str], None]
 class ChartGrid(Grid):
     """A paged grid of charts, one per name; ``h``/``j``/``k``/``l`` move between charts.
 
+    Until :meth:`resize`, charts that fit on one page take only the rows and columns they need.
+
     Parameters
     ----------
     rows : int
-        The initial number of chart rows.
+        The number of chart rows on a page.
     cols : int
-        The initial number of chart columns.
+        The number of chart columns on a page.
     """
 
     DEFAULT_CSS = """
@@ -318,6 +320,7 @@ class ChartGrid(Grid):
     def __init__(self, rows: int, cols: int) -> None:
         super().__init__()
         self.rows, self.cols = rows, cols
+        self.fit = True
         self.page = 0
         self.info = ""
         self._names: list[str] = []
@@ -335,14 +338,33 @@ class ChartGrid(Grid):
 
     def on_mount(self) -> None:
         """Size the grid."""
-        self._apply_size()
+        self._apply_shape()
 
     def _new_charts(self) -> list[Chart]:
         return [Chart() for _ in range(self.rows * self.cols)]
 
-    def _apply_size(self) -> None:
-        self.styles.grid_size_columns = self.cols
-        self.styles.grid_size_rows = self.rows
+    def shape(self) -> tuple[int, int]:
+        """The rows and columns shown.
+
+        Returns
+        -------
+        tuple[int, int]
+            While fitting, as few as hold the charts of a single page, about as many rows as
+            columns; else :attr:`rows` and :attr:`cols`.
+        """
+        count = max(len(self._names), 1)
+        if not self.fit or count >= self.rows * self.cols:
+            return self.rows, self.cols
+        rows = math.ceil(count / min(self.cols, count))
+        return rows, math.ceil(count / rows)
+
+    def _apply_shape(self) -> None:
+        """Show the grid in :meth:`shape`, hiding the charts outside it."""
+        rows, cols = self.shape()
+        self.styles.grid_size_columns = cols
+        self.styles.grid_size_rows = rows
+        for slot, chart in enumerate(self.charts):
+            chart.display = slot < rows * cols
 
     @property
     def charts(self) -> list[Chart]:
@@ -350,7 +372,9 @@ class ChartGrid(Grid):
         return list(self.query_children(Chart).results(Chart))
 
     async def resize(self, rows: int, cols: int) -> None:
-        """Change the grid by ``rows`` and ``cols``, each kept within 1..``[tui]`` ``max_grid``.
+        """Change the shown grid by ``rows`` and ``cols``, each within 1..``[tui]`` ``max_grid``.
+
+        The grid stops fitting the charts.
 
         Parameters
         ----------
@@ -360,11 +384,12 @@ class ChartGrid(Grid):
             Columns to add; negative removes.
         """
         limit = tui().max_grid
-        self.rows = min(max(self.rows + rows, 1), limit)
-        self.cols = min(max(self.cols + cols, 1), limit)
+        shown_rows, shown_cols = self.shape()
+        self.rows = min(max(shown_rows + rows, 1), limit)
+        self.cols = min(max(shown_cols + cols, 1), limit)
+        self.fit = False
         self.page = 0
         await self.remove_children()
-        self._apply_size()
         await self.mount_all(self._new_charts())
         self._render_page()
 
@@ -382,6 +407,7 @@ class ChartGrid(Grid):
         self._render_page()
 
     def _render_page(self) -> None:
+        self._apply_shape()
         per_page = self.rows * self.cols
         pages = max(math.ceil(len(self._names) / per_page), 1)
         self.page = min(self.page, pages - 1)
@@ -413,11 +439,12 @@ class ChartGrid(Grid):
             Columns to move; negative moves left.
         """
         charts = self.charts
+        shown_rows, shown_cols = self.shape()
         focused = self.screen.focused
         index = charts.index(focused) if isinstance(focused, Chart) and focused in charts else 0
-        row = min(max(index // self.cols + rows, 0), self.rows - 1)
-        col = min(max(index % self.cols + cols, 0), self.cols - 1)
-        target = charts[row * self.cols + col]
+        row = min(max(index // shown_cols + rows, 0), shown_rows - 1)
+        col = min(max(index % shown_cols + cols, 0), shown_cols - 1)
+        target = charts[row * shown_cols + col]
         if not target.has_class("-empty"):
             target.focus()
 

@@ -100,11 +100,14 @@ async def test_views_and_vim_keys(
         await pilot.press("x", "x")
         assert app.axis == "epoch"
 
-        await pilot.press("c", "r")
+        # Two metrics take one row of two charts, until the grid is resized
         grid = app.query_one("#metrics ChartGrid", ChartGrid)
-        assert len(grid.charts) == 16
+        assert grid.shape() == (1, 2)
+        assert [chart.display for chart in grid.charts] == [True] * 2 + [False] * 7
+        await pilot.press("c", "r")
+        assert grid.shape() == (2, 3) and len(grid.charts) == 6
 
-        # Two metrics in a 4x4 grid: right moves, down meets an empty slot and stays
+        # Two metrics in a 2x3 grid: right moves, down meets an empty slot and stays
         await pilot.press("enter", "l", "j")
         assert app.focused is grid.charts[1]
         await pilot.press("slash", *"loss", "enter")
