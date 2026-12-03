@@ -8,6 +8,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping
 from typing import ClassVar, Protocol
 
+from rich.color import Color
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
@@ -57,20 +58,31 @@ def run_colour(position: int) -> str:
     return palette[position % len(palette)]
 
 
-def plotext_colour(colour: str) -> str:
-    """The plotext name of a ``palette`` colour (plotext writes ``bright_x`` as ``x+``).
+def plotext_colour(colour: str) -> int:
+    """The plotext colour of a ``palette`` colour: its terminal colour number.
+
+    plotext's own names differ from Rich's (``orange`` is Rich's ``yellow``) and it draws an
+    unknown name in another colour, so it gets the number instead.
 
     Parameters
     ----------
     colour : str
-        A Rich colour name.
+        A Rich colour name of a terminal colour, such as ``bright_yellow``.
 
     Returns
     -------
-    str
-        The plotext colour name.
+    int
+        0 to 255; 0 to 15 follow the terminal's colour scheme.
+
+    Raises
+    ------
+    ValueError
+        For a colour without a terminal number, such as ``#ff0000``.
     """
-    return colour.removeprefix("bright_") + "+" if colour.startswith("bright_") else colour
+    number = Color.parse(colour).number
+    if number is None:
+        raise ValueError(f"palette colour {colour!r} is not a terminal colour")
+    return number
 
 
 def thin(xs: list[float], ys: list[float]) -> tuple[list[float], list[float]]:

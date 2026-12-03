@@ -25,7 +25,14 @@ from biased.tui.settings import tui
 from biased.tui.views.metrics import MetricsView
 from biased.tui.views.overview import OverviewText, OverviewView, section, shorten
 from biased.tui.views.system import SystemView
-from biased.tui.widgets import ChartGrid, HelpScreen, LogView, RunsTable, ScrollPane
+from biased.tui.widgets import (
+    ChartGrid,
+    HelpScreen,
+    LogView,
+    RunsTable,
+    ScrollPane,
+    plotext_colour,
+)
 
 SIZE = (180, 50)
 
@@ -171,6 +178,13 @@ def test_long_overview_values_wrap_in_their_column() -> None:
 def test_long_overview_keys_keep_both_ends() -> None:
     assert shorten("optimizer.scheduler.warmup_steps", 40) == "optimizer.scheduler.warmup_steps"
     assert shorten("optimizer.optimizer.lr", 15) == "optimi...zer.lr"
+
+
+def test_charts_draw_runs_in_their_terminal_colour_numbers() -> None:
+    # plotext would draw the name "yellow" in bright blue
+    assert [plotext_colour(c) for c in ("blue", "yellow", "bright_yellow")] == [4, 3, 11]
+    with pytest.raises(ValueError, match="not a terminal colour"):
+        plotext_colour("#ff0000")
 
 
 def test_the_theme_follows_the_terminal_background() -> None:
