@@ -64,6 +64,28 @@ def fold(text: str, width: int) -> list[str]:
     return lines
 
 
+def shown(value: Any) -> str:
+    """A value as the overview shows it.
+
+    Parameters
+    ----------
+    value : Any
+        A plain value.
+
+    Returns
+    -------
+    str
+        A list comma-separated, ``None`` blank, anything else as ``str`` gives it.
+    """
+    match value:
+        case None:
+            return ""
+        case list():
+            return ", ".join(map(str, value))
+        case _:
+            return str(value)
+
+
 def section(title: str, values: Mapping[str, Any], width: int) -> Text:
     """A section header, its keys and values, and a blank line, as lines of at most ``width``.
 
@@ -75,7 +97,7 @@ def section(title: str, values: Mapping[str, Any], width: int) -> Text:
     title : str
         The section header.
     values : Mapping[str, Any]
-        Key to value; list values are shown comma-separated.
+        Key to value, as :func:`shown` shows it.
     width : int
         The columns available.
 
@@ -85,12 +107,12 @@ def section(title: str, values: Mapping[str, Any], width: int) -> Text:
         One line per row; a folded value continues under its first line.
     """
     text = Text(title, style="bold")
-    text.append(f" [{len(values)} items]\n", style="dim")
+    noun = "item" if len(values) == 1 else "items"
+    text.append(f" [{len(values)} {noun}]\n", style="dim")
     key_width = min(max((len(key) for key in values), default=0), tui().overview.max_key_width)
     value_width = max(width - key_width - GAP, MIN_VALUE_WIDTH)
     for key, value in values.items():
-        shown = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
-        first, *rest = fold(shown, value_width)
+        first, *rest = fold(shown(value), value_width)
         text.append(shorten(key, key_width).ljust(key_width), style="dim")
         text.append(" " * GAP + first + "\n")
         for line in rest:

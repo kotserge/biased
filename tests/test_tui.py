@@ -174,6 +174,13 @@ async def test_views_and_vim_keys(
     assert _snapshot(tmp_path) == before
 
 
+def test_overview_sections_count_their_items_and_blank_none() -> None:
+    assert section("Status", {"reason": None}, 40).plain == "Status [1 item]\nreason  \n\n"
+    assert section("Run", {"tags": ["a", "b"], "segments": 2}, 40).plain.startswith(
+        "Run [2 items]\ntags      a, b\n"
+    )
+
+
 def test_long_overview_values_wrap_in_their_column() -> None:
     lines = section("Run", {"argv": "word " * 30}, 60).plain.splitlines()
     rows = lines[1:-1]
