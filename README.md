@@ -10,16 +10,62 @@ Extras: `tui` (the terminal explorer), `lightning` (the Lightning adapter), `nvi
 
 ## Usage
 
+### Recording a run
+
 ```python
 import biased
 
-with biased.Run(config=config, tags=["baseline"], directions={"loss": "min"}) as run:
+with biased.start(config=config, tags=["baseline"], directions={"val/loss": "min"}) as run:
     for step, batch in enumerate(loader, 1):
         run.log({"loss": loss}, step=step)
-    run.store(checkpoint, "checkpoint")
-
-biased.load(run.id).metrics()  # a DataFrame; biased.runs() has one row per run
+        if step % 1000 == 0:
+            run.log({"val/loss": validate()}, step=step)
+            run.save_checkpoint(checkpoint_path, monitor="val/loss")
+    run.save_artifact("confusion.png")
 ```
+
+A run is a directory `./runs/<id>/` (`$BIASED_ROOT` moves the root).
+Besides metrics, checkpoints and artifacts, it records the config, provenance (process, git, packages, lock files), system samples and console output.
+A new checkpoint removes the older ones except the latest and, with `monitor`, the best; `keep=[biased.Keep.ALL]` keeps every one.
+
+### Selecting a checkpoint
+
+`at` selects a checkpoint everywhere: `"latest"` (the default), `"best"` (by the `monitor` value), or a step.
+A checkpoint that does not exist raises `LookupError`.
+
+```python
+with biased.start(run_id=run_id, resume="best") as run:  # an existing id resumes
+    model.load(run.resume_checkpoint)
+
+with biased.start(kind="finetune", parents=[biased.Parent(run_id, at=5000)]) as child:
+    model.load(child.parents[run_id])
+```
+
+### Lightning
+
+```python
+from biased.adapters import lightning
+
+with lightning.start(run_id=run_id, config=config, directions={"val/loss": "min"}) as session:
+    trainer = Trainer(logger=session.logger, callbacks=[session.checkpoint(monitor="val/loss")])
+    trainer.fit(module, ckpt_path=session.run.resume_checkpoint)
+```
+
+`lightning.start` takes the arguments of `biased.start`; `session.checkpoint(every=1000)` saves by steps instead of after each validation.
+
+### Reading runs
+
+```python
+biased.runs()  # a DataFrame, one row per run: identity, config, summary
+run = biased.load("a23cf3")  # the id, or a unique part of it
+run.metrics()  # a DataFrame, one row per log call
+run.checkpoint(at="best").path  # the checkpoint's path; .step and .value too
+run.artifact("confusion.png").path
+run.summary(), run.config(), run.provenance(), run.system(), run.logs()
+run.state, run.reason, run.parents, run.children()
+```
+
+### Command line
 
 ```bash
 biased ls              # one line per run under ./runs
@@ -27,7 +73,14 @@ biased show <id>       # state, lineage, provenance, summary, files and config
 biased tui             # browse and plot the runs
 ```
 
-Settings are the packaged `src/biased/defaults.toml`, shadowed by the file `$BIASED_SETTINGS` names, else `~/.config/biased/settings.toml`.
+### Settings
+
+The packaged `src/biased/defaults.toml`, shadowed by the file `$BIASED_SETTINGS` names, else `~/.config/biased/settings.toml`:
+
+```toml
+[store]
+keep_checkpoints = ["all"]   # keep every checkpoint
+```
 
 ## Structure
 
