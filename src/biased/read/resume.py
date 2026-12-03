@@ -1,6 +1,6 @@
 """Where a run continues from: the file it resumes from and the files its parents hand on.
 
-Framework adapters resolve these before opening the :class:`~biased.write.run.Run`.
+Framework adapters resolve these before opening the :class:`~biased.sdk.run.Run`.
 """
 
 from collections.abc import Sequence

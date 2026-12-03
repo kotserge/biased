@@ -11,26 +11,12 @@ a probe that cannot open or sample is skipped.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
+from biased.core.schema import Provenance
 
-@dataclass(frozen=True)
-class Provenance:
-    """What a provider records about a segment.
-
-    Attributes
-    ----------
-    values : Mapping[str, Any]
-        JSON-safe values, written into ``segment.json``.
-    files : Mapping[str, bytes]
-        File contents by relative path, written under ``segments/<n>/<provider name>/``; a path
-        must not be absolute or contain ``..``.
-    """
-
-    values: Mapping[str, Any]
-    files: Mapping[str, bytes] = field(default_factory=dict[str, bytes])
+__all__ = ["Console", "Probe", "Provenance", "ProvenanceProvider"]
 
 
 class ProvenanceProvider(Protocol):

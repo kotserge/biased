@@ -9,9 +9,11 @@ from biased.core import settings
 
 # Short intervals keep the subprocess tests fast; heartbeats go stale after 1.2 s
 TEST_SETTINGS = """
-[writer]
-flush_interval = 0.1
+[store]
 heartbeat_interval = 0.2
+
+[sdk]
+flush_interval = 0.1
 
 [collect]
 system_interval = 0.5

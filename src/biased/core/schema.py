@@ -4,7 +4,8 @@ Writers build these; readers get them from ``json.loads`` unchecked, so the type
 format rather than validate it.
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any, NotRequired, TypedDict
 
 type Value = float | int | None
@@ -16,6 +17,23 @@ class Parent:
 
     id: str
     file: str | None = None
+
+
+@dataclass(frozen=True)
+class Provenance:
+    """What a provider records about a segment.
+
+    Attributes
+    ----------
+    values : Mapping[str, Any]
+        JSON-safe values, written into ``segment.json``.
+    files : Mapping[str, bytes]
+        File contents by relative path, written under ``segments/<n>/<provider name>/``; a path
+        must not be absolute or contain ``..``.
+    """
+
+    values: Mapping[str, Any]
+    files: Mapping[str, bytes] = field(default_factory=dict[str, bytes])
 
 
 class ParentRecord(TypedDict):

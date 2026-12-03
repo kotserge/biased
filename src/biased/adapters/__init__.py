@@ -1,1 +1,1 @@
-"""Adapters of training frameworks onto :class:`biased.write.run.Run`."""
+"""Adapters of training frameworks onto :class:`biased.sdk.run.Run`."""

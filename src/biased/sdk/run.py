@@ -1,20 +1,21 @@
-"""The writer: a run opened as a context manager, one segment per process lifetime."""
+"""A run opened as a context manager, one segment per process lifetime.
+
+The process policy around :class:`~biased.store.writer.RunWriter`: ranks, the run id of child
+processes, SIGTERM, the final state of an exception, a background flush and heartbeat, and the
+collectors of :mod:`biased.collect`.
+"""
 
 import logging
 import os
-import shutil
 import signal
 import threading
 import time
 import traceback
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict
 from pathlib import Path
 from types import FrameType, TracebackType
 from typing import Any, Self
-
-import yaml
 
 from biased.collect import console as consoles
 from biased.collect import provenance, system
@@ -22,26 +23,12 @@ from biased.collect.api import Console, Probe, ProvenanceProvider
 from biased.collect.settings import collect
 from biased.core.clock import now_iso
 from biased.core.ids import host_name, new_id
-from biased.core.io import (
-    append_jsonl,
-    read_json,
-    read_jsonl,
-    read_segments,
-    write_json,
-    write_text,
-)
-from biased.core.layout import RunLayout, layout, root_dir
-from biased.core.rules import (
-    Direction,
-    State,
-    plain_value,
-    resume_steps,
-    summarize,
-    update_summary,
-    visible,
-)
-from biased.core.schema import FileRecord, MetricRecord, Parent, Status, Summary
-from biased.write.settings import writer
+from biased.core.layout import layout, root_dir
+from biased.core.rules import Direction, State
+from biased.core.schema import Parent
+from biased.sdk.settings import sdk
+from biased.store.settings import store
+from biased.store.writer import RunWriter
 
 logger = logging.getLogger(__name__)
 
@@ -126,9 +113,9 @@ class Run:
             raise ValueError(f"rank {self.rank} needs a run id (run_id= or ${layout().run_id_env})")
         self.id: str = resolved or new_id()
         self.dir = root_dir(root) / self.id
-        self.layout = RunLayout(self.dir)
-        self.segment = -1
         self.host = host_name()
+        self.writer = RunWriter(self.dir, self.id)
+        self.layout = self.writer.layout
 
         self.kind = kind
         self._parents = list(parents)
@@ -140,11 +127,6 @@ class Run:
         self._probes = probes
         self._console = console
 
-        self._buffer: list[MetricRecord] = []
-        self._summary: Summary = {}
-        self._summary_dirty = False
-        self._step: int | None = None
-        self._status: Status | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._signal: int | None = None
@@ -156,9 +138,14 @@ class Run:
         return self.rank == 0
 
     @property
+    def segment(self) -> int:
+        """The segment's number, from 0; -1 before ``with`` and on ranks other than 0."""
+        return self.writer.segment
+
+    @property
     def step(self) -> int:
         """The segment's last logged step, else the step it resumed from."""
-        return self._step if self._step is not None else self._resumed_from
+        return self.writer.step if self.is_writer else self._resumed_from
 
     # __ Lifecycle _______
 
@@ -260,7 +247,17 @@ class Run:
         BaseException
             Whatever the ``with`` block raised, once the final status is written.
         """
-        self._open_segment()
+        sources = provenance.providers() if self._provenance is None else self._provenance
+        self.writer.open(
+            kind=self.kind,
+            parents=self._parents,
+            tags=self._tags,
+            directions=self._directions,
+            config=self._config,
+            resumed_from=self._resumed_from,
+            provenance=provenance.gather(sources, Path.cwd()),
+        )
+        self.kind = self.writer.kind
         flusher = threading.Thread(target=self._flush_loop, name="biased-flush", daemon=True)
         flusher.start()
         error: BaseException | None = None
@@ -272,13 +269,8 @@ class Run:
         finally:
             self._stop.set()
             flusher.join()
-            self._flush()
-            status = self._status
-            assert status is not None
-            state, reason, text = self._outcome(error)
-            status["state"], status["ended"] = state, now_iso()
-            status["reason"], status["traceback"] = reason, text
-            self._write_status()
+            with self._lock:
+                self.writer.finish(*self._outcome(error))
 
     def _export_id(self, stack: ExitStack) -> None:
         """Set the run id variable for child processes until ``stack`` unwinds.
@@ -310,108 +302,15 @@ class Run:
         self._signal = signum
         raise SystemExit(128 + signum)
 
-    def _open_segment(self) -> None:
-        """Create the run or the next segment of it."""
-        run_json = read_json(self.layout.run)
-        if run_json is None:
-            self._create()
-        else:
-            self.kind, self._directions = run_json["kind"], run_json["directions"]
-        self.segment = len(read_segments(self.layout))
-        resumed_from = None if self.segment == 0 else self._resumed_from
-        started = now_iso()
-        self._write_segment(resumed_from, started)
-        self._rebuild_summary()
-        self._status = {
-            "state": State.RUNNING,
-            "segment": self.segment,
-            "host": self.host,
-            "pid": os.getpid(),
-            "started": started,
-            "ended": None,
-            "reason": None,
-            "traceback": None,
-            "heartbeat": time.time(),
-            "heartbeat_interval": writer().heartbeat_interval,
-        }
-        self._write_status()
-
-    def _create(self) -> None:
-        write_json(
-            self.layout.run,
-            {
-                "format": layout().version,
-                "id": self.id,
-                "kind": self.kind,
-                "created": now_iso(),
-                "parents": [asdict(parent) for parent in self._parents],
-                "tags": self._tags,
-                "directions": self._directions,
-            },
-        )
-
-    def _write_segment(self, resumed_from: int | None, started: str) -> None:
-        """Write ``segments/<n>/``: segment.json, config.yaml and each provider's files.
-
-        Parameters
-        ----------
-        resumed_from : int | None
-            The step of the loaded checkpoint; ``None`` for segment 0.
-        started : str
-            The segment start, ISO 8601 UTC.
-        """
-        self.layout.segment_dir(self.segment).mkdir(parents=True, exist_ok=True)
-        sources = provenance.providers() if self._provenance is None else self._provenance
-        records = provenance.gather(sources, Path.cwd())
-
-        for name, record in records.items():
-            for relative, content in record.files.items():
-                path = self.layout.provenance_dir(self.segment, name) / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(content)
-
-        write_text(self.layout.config(self.segment), yaml.safe_dump(self._config, sort_keys=False))
-        write_json(
-            self.layout.segment(self.segment),
-            {
-                "segment": self.segment,
-                "resumed_from": resumed_from,
-                "started": started,
-                "provenance": {name: dict(record.values) for name, record in records.items()},
-            },
-        )
-
-    def _rebuild_summary(self) -> None:
-        resumed = resume_steps(read_segments(self.layout))
-        records = visible(read_jsonl(self.layout.metrics), resumed)
-        self._summary = summarize(records, self._directions)
-        write_json(self.layout.summary, self._summary)
-
-    # __ Writes _______
-
-    def _write_status(self) -> None:
-        assert self._status is not None
-        self._status["heartbeat"] = time.time()
-        write_json(self.layout.status, self._status)
-
-    def _flush(self) -> None:
-        """Append buffered metrics and replace summary.json if it changed."""
-        with self._lock:
-            records, self._buffer = self._buffer, []
-            summary = self._summary if self._summary_dirty else None
-            self._summary_dirty = False
-            append_jsonl(self.layout.metrics, records)
-            if summary is not None:
-                write_json(self.layout.summary, summary)
-
     def _flush_loop(self) -> None:
         last_heartbeat = time.monotonic()
-        while not self._stop.wait(writer().flush_interval):
+        while not self._stop.wait(sdk().flush_interval):
             try:
-                self._flush()
-                if time.monotonic() - last_heartbeat >= writer().heartbeat_interval:
-                    self._write_status()
-                    last_heartbeat = time.monotonic()
+                with self._lock:
+                    self.writer.flush()
+                    if time.monotonic() - last_heartbeat >= store().heartbeat_interval:
+                        self.writer.heartbeat()
+                        last_heartbeat = time.monotonic()
             # Any failure is logged and retried, so the heartbeat outlives it
             except Exception:
                 logger.exception("biased: cannot write run %s", self.id)
@@ -421,7 +320,8 @@ class Run:
     def log(self, values: Mapping[str, Any], *, step: int) -> None:
         """Record scalar ``values`` at ``step``; buffered, written by the flush thread.
 
-        Further x-axes (epoch, samples) are plain entries of ``values``.
+        Further x-axes (epoch, samples) are plain entries of ``values``. Does nothing on ranks
+        other than 0.
 
         Parameters
         ----------
@@ -435,22 +335,11 @@ class Run:
         ------
         ValueError
             When ``step`` is below the segment's last logged step.
-        """
+        """  # noqa: DOC502
         if not self.is_writer:
             return
-        if self._step is not None and step < self._step:
-            raise ValueError(f"step {step} is below the last logged step {self._step}")
-        record: MetricRecord = {
-            "segment": self.segment,
-            "step": step,
-            "time": time.time(),
-            "values": {name: plain_value(value) for name, value in values.items()},
-        }
         with self._lock:
-            self._step = step
-            self._buffer.append(record)
-            update_summary(self._summary, record, self._directions)
-            self._summary_dirty = True
+            self.writer.log(values, step=step)
 
     def staging(self, name: str) -> Path:
         """A path under the run directory, the same on every rank, to write a file to store.
@@ -465,9 +354,7 @@ class Run:
         Path
             In the staging directory, which exists; the path itself is not created.
         """
-        directory = self.layout.staging
-        directory.mkdir(parents=True, exist_ok=True)
-        return directory / name
+        return self.writer.staging(name)
 
     def store(
         self,
@@ -502,35 +389,8 @@ class Run:
         ------
         FileExistsError
             When this segment already stored ``name`` under ``kind`` at that step.
-        """
+        """  # noqa: DOC502
         if not self.is_writer:
             return None
-        source = Path(source)
-        step = self.step if step is None else step
-        relative = self.layout.stored(kind, self.segment, step, name or source.name)
-        destination = self.dir / relative
-        if destination.exists():
-            raise FileExistsError(destination)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-
-        temporary = destination.with_name(f".{destination.name}.tmp")
-        if move:
-            shutil.move(source, temporary)
-        elif source.is_dir():
-            shutil.copytree(source, temporary)
-        else:
-            shutil.copy2(source, temporary)
-        os.replace(temporary, destination)
-
-        # Metrics up to this step reach disk before the file is recorded
-        self._flush()
-        record: FileRecord = {
-            "segment": self.segment,
-            "step": step,
-            "time": time.time(),
-            "kind": kind,
-            "path": str(relative),
-        }
         with self._lock:
-            append_jsonl(self.layout.files, [record])
-        return str(relative)
+            return self.writer.store(source, kind, name=name, step=step, move=move)

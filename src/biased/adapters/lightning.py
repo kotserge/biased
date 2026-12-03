@@ -26,7 +26,7 @@ from lightning.pytorch.loggers import Logger as LightningLogger
 from biased.core.layout import layout, root_dir
 from biased.core.schema import Parent
 from biased.read.resume import CHECKPOINT, resolve_parents, resume_point
-from biased.write.run import Run
+from biased.sdk.run import Run
 
 
 def _ranks() -> tuple[int, int]:
@@ -46,7 +46,7 @@ def _ranks() -> tuple[int, int]:
 
 
 class Logger(LightningLogger):
-    """Lightning's logger interface over a :class:`~biased.write.run.Run`.
+    """Lightning's logger interface over a :class:`~biased.sdk.run.Run`.
 
     Hyperparameters are not logged: the run records its config per segment.
 
@@ -225,13 +225,13 @@ def start(
     Parameters
     ----------
     root : str | os.PathLike[str] | None
-        As for :class:`~biased.write.run.Run`.
+        As for :class:`~biased.sdk.run.Run`.
     run_id : str | None
-        As for :class:`~biased.write.run.Run`, the run id variable included.
+        As for :class:`~biased.sdk.run.Run`, the run id variable included.
     kind : str
-        As for :class:`~biased.write.run.Run`.
+        As for :class:`~biased.sdk.run.Run`.
     config : Mapping[str, Any] | None
-        As for :class:`~biased.write.run.Run`.
+        As for :class:`~biased.sdk.run.Run`.
     parents : Sequence[str | Parent]
         Parent run ids, or :class:`~biased.core.schema.Parent` to name the file to load; a bare
         id loads the parent's latest checkpoint.
@@ -239,9 +239,9 @@ def start(
         On resume, the checkpoint to load (its path in the run, as in ``files.jsonl``); by
         default the latest.
     tags : Sequence[str]
-        As for :class:`~biased.write.run.Run`.
+        As for :class:`~biased.sdk.run.Run`.
     directions : Mapping[str, str] | None
-        As for :class:`~biased.write.run.Run`.
+        As for :class:`~biased.sdk.run.Run`.
 
     Yields
     ------

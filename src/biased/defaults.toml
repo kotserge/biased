@@ -29,11 +29,13 @@ system_name = "{host}.jsonl"
 # The first line each process writes to its log; {started} is ISO 8601 UTC
 log_marker = "--- biased start {started} pid {pid} ---"
 
-[writer]
-# Seconds between flushes of buffered metrics and summary.json
-flush_interval = 2.0
+[store]
 # Seconds between heartbeats; written into status.json for readers
 heartbeat_interval = 5.0
+
+[sdk]
+# Seconds between flushes of buffered metrics and summary.json
+flush_interval = 2.0
 
 [state]
 # A running run is dead after this many heartbeat intervals without one

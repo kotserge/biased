@@ -83,12 +83,13 @@ reportDeprecated = "error"
 root_package = "biased"
 
 [[tool.importlinter.contracts]]
-name = "Entry points over readers and writers over the core format"
+name = "Frontends over the SDK over run semantics over the core format"
 type = "layers"
 layers = [
     "biased.cli",
     "biased.tui | biased.adapters",
-    "biased.read | biased.write",
+    "biased.sdk",
+    "biased.read | biased.store | biased.collect",
     "biased.core",
 ]
 
