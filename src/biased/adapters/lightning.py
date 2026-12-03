@@ -6,12 +6,13 @@ stored at step ``k`` matches the records up to ``k``; Lightning itself logs at `
 Examples
 --------
 >>> with biased.adapters.lightning.start(root, run_id=run_id, config=config) as session:
-...     trainer = Trainer(logger=session.logger, callbacks=[session.checkpoint(every=1000)])
+...     checkpoint = session.checkpoint(monitor="val/loss")
+...     trainer = Trainer(logger=session.logger, callbacks=[checkpoint])
 ...     trainer.fit(module, ckpt_path=session.resume_checkpoint)
 """
 
 import os
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,7 @@ from lightning.pytorch.callbacks import Checkpoint as LightningCheckpoint
 from lightning.pytorch.loggers import Logger as LightningLogger
 
 from biased.core.layout import layout, root_dir
+from biased.core.rules import Keep
 from biased.core.schema import Parent
 from biased.sdk.run import Run
 from biased.store.resume import CHECKPOINT, resume_point
@@ -103,28 +105,45 @@ class Logger(LightningLogger):
 
 
 class Checkpoint(LightningCheckpoint):
-    """Store a checkpoint every ``every`` optimizer steps and at the end of training.
+    """Store a checkpoint every ``every`` optimizer steps, or after each validation of ``monitor``.
 
-    Every rank must call ``trainer.save_checkpoint``; the run's writer stores the file.
+    A checkpoint is also stored at the end of training. Every rank must call
+    ``trainer.save_checkpoint``; the run's writer stores the file.
 
     Parameters
     ----------
     run : Run
         The run the checkpoints belong to.
-    every : int
+    every : int | None
         Optimizer steps between checkpoints; positive.
+    monitor : str | None
+        A metric with a direction, logged by validation; a checkpoint follows each validation
+        (not the sanity check), so its recorded value is that validation's.
+    keep : Collection[Keep] | None
+        The checkpoints to retain; ``None`` means ``[store.keep]``.
 
     Raises
     ------
     ValueError
-        When ``every`` is not positive.
+        When not exactly one of ``every`` and ``monitor`` is given, or ``every`` is not positive.
     """
 
-    def __init__(self, run: Run, every: int) -> None:
-        if every <= 0:
+    def __init__(
+        self,
+        run: Run,
+        every: int | None = None,
+        *,
+        monitor: str | None = None,
+        keep: Collection[Keep] | None = None,
+    ) -> None:
+        if (every is None) == (monitor is None):
+            raise ValueError("give exactly one of every and monitor")
+        if every is not None and every <= 0:
             raise ValueError(f"every must be positive, got {every}")
         self.run = run
         self.every = every
+        self.monitor = monitor
+        self.keep = keep
         self._last = -1
 
     def _save(self, trainer: Trainer) -> None:
@@ -134,13 +153,15 @@ class Checkpoint(LightningCheckpoint):
         name = f"step-{step}.ckpt"
         path = self.run.staging(name)
         trainer.save_checkpoint(path)
-        self.run.store(path, CHECKPOINT, name=name, step=step, move=True)
+        self.run.store(
+            path, CHECKPOINT, name=name, step=step, move=True, monitor=self.monitor, keep=self.keep
+        )
         self._last = step
 
     def on_train_batch_end(
         self, trainer: Trainer, pl_module: LightningModule, outputs: Any, batch: Any, batch_idx: int
     ) -> None:
-        """Store at every multiple of ``every``.
+        """Store at every multiple of ``every``, when given.
 
         Parameters
         ----------
@@ -155,7 +176,20 @@ class Checkpoint(LightningCheckpoint):
         batch_idx : int
             The batch's index in the epoch; unused.
         """
-        if trainer.global_step % self.every == 0:
+        if self.every is not None and trainer.global_step % self.every == 0:
+            self._save(trainer)
+
+    def on_validation_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
+        """Store after a validation, when ``monitor`` is given; its metrics are logged by now.
+
+        Parameters
+        ----------
+        trainer : Trainer
+            The trainer; its ``global_step`` counts completed optimizer steps.
+        pl_module : LightningModule
+            The module trained; unused.
+        """
+        if self.monitor is not None and not trainer.sanity_checking:
             self._save(trainer)
 
     def on_train_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
@@ -192,20 +226,36 @@ class Session:
     resume_checkpoint: Path | None = None
     parent_checkpoints: dict[str, Path] = field(default_factory=dict)
 
-    def checkpoint(self, every: int) -> Checkpoint:
-        """A callback storing a checkpoint every ``every`` optimizer steps.
+    def checkpoint(
+        self,
+        every: int | None = None,
+        *,
+        monitor: str | None = None,
+        keep: Collection[Keep] | None = None,
+    ) -> Checkpoint:
+        """A callback storing checkpoints; see :class:`Checkpoint`.
 
         Parameters
         ----------
-        every : int
+        every : int | None
             Optimizer steps between checkpoints; positive.
+        monitor : str | None
+            A metric with a direction; a checkpoint follows each validation instead.
+        keep : Collection[Keep] | None
+            The checkpoints to retain; ``None`` means ``[store.keep]``.
 
         Returns
         -------
         Checkpoint
             Pass to the ``Trainer``'s ``callbacks``.
-        """
-        return Checkpoint(self.run, every)
+
+        Raises
+        ------
+        ValueError
+            When not exactly one of ``every`` and ``monitor`` is given, or ``every`` is not
+            positive.
+        """  # noqa: DOC502
+        return Checkpoint(self.run, every, monitor=monitor, keep=keep)
 
 
 @contextmanager

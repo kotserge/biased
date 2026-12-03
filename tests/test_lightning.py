@@ -1,4 +1,4 @@
-"""The Lightning adapter: a run, its resume from the latest checkpoint, and a child run."""
+"""The Lightning adapter: a run, its resume from the latest checkpoint, a child, monitoring."""
 
 from collections.abc import Sequence
 from pathlib import Path
@@ -70,3 +70,40 @@ def test_fit_resume_and_child(tmp_path: Path) -> None:
     assert latest is not None
     assert child.meta["parents"] == [{"id": run_id, "file": latest["path"]}]
     assert biased.children(run_id, tmp_path) == [child.id]
+
+
+class Validated(Toy):
+    """:class:`Toy` with a validation loss over the same data."""
+
+    def validation_step(self, batch: list[torch.Tensor], batch_idx: int) -> None:
+        """Log the mean squared output as ``val/loss``."""
+        self.log("val/loss", self.layer(batch[0]).pow(2).mean())
+
+    def val_dataloader(self) -> DataLoader[tuple[torch.Tensor, ...]]:
+        """The training data."""
+        return self.train_dataloader()
+
+
+def test_a_monitored_checkpoint_follows_each_validation(tmp_path: Path) -> None:
+    directions = {"val/loss": "min"}
+    with start(tmp_path, run_id=biased.new_id(), directions=directions) as session:
+        trainer = Trainer(
+            max_steps=6,
+            val_check_interval=EVERY,
+            logger=session.logger,
+            callbacks=[session.checkpoint(monitor="val/loss", keep=[biased.Keep.ALL])],
+            accelerator="cpu",
+            devices=1,
+            log_every_n_steps=1,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+        )
+        trainer.fit(Validated())
+        run_id = session.run.id
+
+    run = biased.load(run_id, tmp_path)
+    metrics = run.metrics().dropna(subset=["val/loss"]).set_index("step")["val/loss"]
+    files = run.files("checkpoint")
+    assert [f["step"] for f in files] == [2, 4, 6]
+    # Each checkpoint records the validation of its own step
+    assert [f.get("value") for f in files] == [metrics[f["step"]] for f in files]
