@@ -5,7 +5,7 @@ together in the help (``j/k``: "Down/up").
 """
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import ClassVar, Protocol
 
 from rich.color import Color
@@ -41,21 +41,22 @@ SCROLL_BINDINGS: list[BindingType] = [
 ]
 
 
-def run_colour(position: int) -> str:
-    """The Rich colour name of the run at ``position`` in the run list; neighbours differ.
+def free_colour(taken: Collection[str]) -> str:
+    """The first ``[tui]`` ``palette`` colour not in ``taken``.
 
     Parameters
     ----------
-    position : int
-        The run's place in the run list; any non-negative int.
+    taken : Collection[str]
+        The colours in use.
 
     Returns
     -------
     str
-        A ``[tui]`` ``palette`` name, cycling through the palette.
+        A palette name; once all are taken, the palette cycles on.
     """
     palette = tui().palette
-    return palette[position % len(palette)]
+    cycled = palette[len(taken) % len(palette)]
+    return next((colour for colour in palette if colour not in taken), cycled)
 
 
 def plotext_colour(colour: str) -> int:

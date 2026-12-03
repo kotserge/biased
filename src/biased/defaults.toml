@@ -77,7 +77,8 @@ rebuild_every = 15
 themes = ["ansi-dark", "ansi-light", "textual-dark", "textual-light"]
 # ANSI background colour numbers of light terminals, as $COLORFGBG reports them
 light_backgrounds = ["7", "15"]
-# Run colours as terminal (ANSI) colour names, so they follow the terminal's colour scheme
+# Colours of the selected runs, each taking the first one free, as terminal (ANSI) colour names
+# so they follow the terminal's colour scheme
 palette = [
     "blue", "yellow", "green", "red", "magenta", "cyan",
     "bright_blue", "bright_yellow", "bright_green", "bright_red", "bright_magenta", "bright_cyan",

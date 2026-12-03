@@ -36,7 +36,7 @@ class Context:
     load : Callable[[str], RunReader]
         A run's streams, read so far.
     colour : Callable[[str], str]
-        A run's colour, a ``[tui]`` ``palette`` name.
+        A run's colour, a ``[tui]`` ``palette`` name: its own while selected, else the first.
     """
 
     root: Path

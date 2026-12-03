@@ -93,7 +93,9 @@ async def test_views_and_vim_keys(
             table.get_row(run_id)[3].get_style_at_offset(app.console, 1) for run_id in two_runs
         ]
         assert [style.dim for style in state] == [False, True]
-        assert app.selected == [two_runs[1], two_runs[0]]
+        # Each selected run takes the first palette colour free, in its mark and its lines
+        colours = list(zip(two_runs[::-1], tui().palette[:2], strict=True))
+        assert list(app.selected.items()) == colours
         assert app.highlighted == two_runs[0]
         await pilot.press("x", "x")
         assert app.axis == "epoch"
@@ -158,6 +160,9 @@ async def test_views_and_vim_keys(
         assert app.theme == "ansi-light"
         marks = [str(table.get_row(run_id)[0]).strip() for run_id in two_runs]
         assert marks == [tui().runs.selected] * 2
+        await pilot.press("u")
+        mark = table.get_row(two_runs[0])[0]
+        assert str(mark).strip() == tui().runs.unselected and not mark.style
 
         await pilot.press("escape", "slash", *two_runs[1][-6:], "enter")
         assert table.row_count == 1

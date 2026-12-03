@@ -31,9 +31,9 @@ from biased.tui.widgets import (
     LogView,
     RunsTable,
     ScrollPane,
+    free_colour,
     help_rows,
     own_bindings,
-    run_colour,
 )
 
 # Spaces on each side of a text cell, and after the mark; the table's own cell padding is 0
@@ -110,7 +110,8 @@ class Explorer(App[None]):
         self.index = Index(root)
         self.streams: dict[str, RunReader] = {}
         self.highlighted: str | None = None
-        self.selected: list[str] = []
+        # The selected runs, in the order selected, to the colour each keeps while selected
+        self.selected: dict[str, str] = {}
         self.axis = STEP
         self.runs_hidden = False
         self._polls = 0
@@ -225,7 +226,7 @@ class Explorer(App[None]):
         self._update_status()
 
     def _colour(self, run_id: str) -> str:
-        return run_colour(self.index.position(run_id))
+        return self.selected.get(run_id, self.settings.palette[0])
 
     def _cells(self, run_id: str, *, on_cursor: bool) -> list[Text]:
         """The run list cells of ``run_id``; on the cursor row the text is not dimmed.
@@ -248,7 +249,7 @@ class Explorer(App[None]):
         runs = self.settings.runs
         glyph = runs.selected if run_id in self.selected else runs.unselected
         # Some fonts draw the mark wider than a cell; the space after it takes the overdraw
-        mark = Text(glyph + pad, style=self._colour(run_id))
+        mark = Text(glyph + pad, style=self.selected.get(run_id, ""))
         texts = [
             Text(pad + run_id[-runs.columns.id :] + pad),
             Text(pad + entry.meta["kind"] + pad),
@@ -381,9 +382,9 @@ class Explorer(App[None]):
         if self.highlighted is None:
             return
         if self.highlighted in self.selected:
-            self.selected.remove(self.highlighted)
+            del self.selected[self.highlighted]
         else:
-            self.selected.append(self.highlighted)
+            self.selected[self.highlighted] = free_colour(self.selected.values())
         self._update_row(self.highlighted)
         self.redraw()
 
