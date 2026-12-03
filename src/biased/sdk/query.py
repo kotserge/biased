@@ -47,6 +47,23 @@ def flatten(mapping: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
     return flat
 
 
+def _utc_time(frame: pd.DataFrame) -> pd.DataFrame:
+    """``frame`` with its ``time`` column, seconds since the epoch, as timestamps in UTC.
+
+    Parameters
+    ----------
+    frame : pd.DataFrame
+        Records with a ``time`` column, as the run's files hold them.
+
+    Returns
+    -------
+    pd.DataFrame
+        A copy; ``time`` to the microsecond, as :func:`runs` gives ``created``.
+    """
+    time = pd.to_datetime(frame["time"], unit="s", utc=True)
+    return frame.assign(time=time.astype("datetime64[us, UTC]"))
+
+
 @dataclass(frozen=True)
 class StoredFile:
     """A saved checkpoint or artifact.
@@ -187,13 +204,14 @@ class StoredRun:
         Returns
         -------
         pd.DataFrame
-            One row per ``log`` call; a metric missing from it is NaN.
+            One row per ``log`` call; a metric missing from it is NaN; ``time`` is in UTC.
         """
         rows = [
             {"segment": r["segment"], "step": r["step"], "time": r["time"], **r["values"]}
             for r in self._reader.metric_records()
         ]
-        return pd.DataFrame(rows, columns=None if rows else ["segment", "step", "time"])
+        frame = pd.DataFrame(rows, columns=None if rows else ["segment", "step", "time"])
+        return _utc_time(frame)
 
     def system(self) -> dict[str, pd.DataFrame]:
         """Per host, its system samples: column ``time`` and one per quantity.
@@ -201,12 +219,12 @@ class StoredRun:
         Returns
         -------
         dict[str, pd.DataFrame]
-            By host name; ``time`` is seconds since the epoch.
+            By host name; ``time`` is in UTC.
         """
         tables = {}
         for host, samples in self._reader.system_samples().items():
             rows = [{"time": r["time"], **r["values"]} for r in samples]
-            tables[host] = pd.DataFrame(rows)
+            tables[host] = _utc_time(pd.DataFrame(rows, columns=None if rows else ["time"]))
         return tables
 
     def logs(self) -> list[Path]:

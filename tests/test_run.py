@@ -45,6 +45,9 @@ def test_finished_run_is_plain_files(tmp_path: Path) -> None:
         run.checkpoint(at=5)
     assert "segment 0 from step 0" in run.logs()[0].read_text()
     assert len(run.system()[host_name()]) >= 2
+    # Times are UTC timestamps, as runs() gives the creation time
+    created = biased.runs(tmp_path)["created"].dtype
+    assert run.metrics()["time"].dtype == run.system()[host_name()]["time"].dtype == created
 
 
 def test_exception_is_failed_with_traceback(tmp_path: Path) -> None:
