@@ -5,6 +5,7 @@ import os
 import signal
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -15,6 +16,7 @@ from biased.cli import main as cli_main
 from biased.collect.system import Sampler
 from biased.core.ids import host_name
 from biased.core.rules import heartbeat_timeout, resolve_state
+from biased.store.reader import read_run
 
 
 def test_finished_run_is_plain_files(tmp_path: Path) -> None:
@@ -34,8 +36,11 @@ def test_finished_run_is_plain_files(tmp_path: Path) -> None:
     assert list(run.metrics()["step"]) == list(range(1, 13))
     assert run.summary()["loss"].get("best_step") == 12
     # Nothing monitored: the default retention leaves the latest only
-    assert [f["step"] for f in run.files("checkpoint")] == [10]
-    assert (directory / run.files()[0]["path"]).read_text() == "weights at 10\n"
+    assert [f.step for f in run.checkpoints()] == [10]
+    assert run.checkpoint().path.read_text() == "weights at 10\n"
+    assert run.checkpoint(at=10) == run.checkpoint()
+    with pytest.raises(LookupError, match=r"checkpoint: none at 5 among the stored steps \[10\]"):
+        run.checkpoint(at=5)
     assert "segment 0 from step 0" in run.logs()[0].read_text()
     assert len(run.system()[host_name()]) >= 2
 
@@ -46,8 +51,7 @@ def test_exception_is_failed_with_traceback(tmp_path: Path) -> None:
 
     run = biased.load(run_id, tmp_path)
     assert run.state is biased.State.FAILED
-    assert run.status is not None
-    assert "RuntimeError: toy failure" in (run.status["traceback"] or "")
+    assert "RuntimeError: toy failure" in (run.traceback or "")
     assert "RuntimeError: toy failure" in run.logs()[0].read_text()
 
 
@@ -60,8 +64,7 @@ def test_sigterm_is_interrupted(tmp_path: Path) -> None:
 
     run = biased.load(run_id, tmp_path)
     assert run.state is biased.State.INTERRUPTED
-    assert run.status is not None
-    assert run.status["reason"] == "SIGTERM"
+    assert run.reason == "SIGTERM"
 
 
 def test_sigkill_is_dead_after_the_heartbeat_timeout(tmp_path: Path) -> None:
@@ -71,7 +74,7 @@ def test_sigkill_is_dead_after_the_heartbeat_timeout(tmp_path: Path) -> None:
     process.kill()
     process.wait(WAIT)
 
-    status = biased.load(run_id, tmp_path).status
+    status = read_run(tmp_path / run_id).status
     assert status is not None
     assert resolve_state(status) is biased.State.RUNNING
     later = status["heartbeat"] + heartbeat_timeout(status) + 1
@@ -84,21 +87,20 @@ def test_resume_hides_records_after_the_checkpoint(tmp_path: Path) -> None:
     wait_for_line(first, "hanging")
     # Kill only once the flush thread wrote all 13 steps, past the checkpoint at 10
     deadline = time.monotonic() + WAIT
-    while len(biased.load(run_id, tmp_path).metric_records()) < 13:
+    while len(biased.load(run_id, tmp_path).metrics()) < 13:
         assert time.monotonic() < deadline
         time.sleep(0.2)
     first.kill()
     first.wait(WAIT)
 
-    assert start_toy(tmp_path, run_id, 15, "finish", "resume").wait() == 0
+    assert start_toy(tmp_path, run_id, 15, "finish").wait() == 0
 
     run = biased.load(run_id, tmp_path)
     metrics = run.metrics()
-    assert run.resumed_from == [None, 10]
     assert list(metrics["step"]) == list(range(1, 16))
     assert set(metrics[metrics["step"] > 10]["segment"]) == {1}
     assert run.summary()["loss"]["last_step"] == 15
-    assert [f["step"] for f in run.files("checkpoint")] == [15]
+    assert [f.step for f in run.checkpoints()] == [15]
     log = run.logs()[0].read_text()
     assert log.count("--- biased start") == 2
 
@@ -163,16 +165,61 @@ def test_a_live_run_refuses_a_second_writer(tmp_path: Path) -> None:
             pass
         # The refused writer left the live run's log alone
         log = biased.load(run_id, tmp_path).logs()[0].read_text()
-        assert log.count("hanging") == 1 and len(biased.load(run_id, tmp_path).segments) == 1
+        assert log.count("hanging") == 1 and len(read_run(tmp_path / run_id).segments) == 1
     finally:
         process.kill()
         process.wait(WAIT)
 
 
-def test_string_parents_hand_on_their_latest_checkpoint(tmp_path: Path) -> None:
+def test_parents_hand_on_the_checkpoint_at_selects(tmp_path: Path) -> None:
     parent = biased.new_id()
     assert start_toy(tmp_path, parent, 12, "finish").wait() == 0
-    run = biased.Run(tmp_path, parents=[parent])
-    assert run.parents == [biased.Parent(parent, "files/checkpoint/0/10/step-10.txt")]
-    with pytest.raises(LookupError, match="has no checkpoint"):
-        biased.Run(tmp_path, parents=[biased.Parent(parent, "files/nope.pt")])
+    checkpoint = tmp_path / parent / "files/checkpoint/0/10/step-10.txt"
+    run = biased.start(tmp_path, parents=[parent])
+    assert run.parents == {parent: checkpoint}
+    assert biased.start(tmp_path, parents=[biased.Parent(parent, at=10)]).parents == run.parents
+    with pytest.raises(LookupError, match="none at 5"):
+        biased.start(tmp_path, parents=[biased.Parent(parent, at=5)])
+    first: Any = "first"
+    with pytest.raises(ValueError, match="unsupported at"):
+        biased.start(tmp_path, parents=[biased.Parent(parent, at=first)])
+    with pytest.raises(LookupError, match="does not exist"):
+        biased.start(tmp_path, parents=["nope"])
+
+
+def test_load_takes_an_id_or_a_unique_part_of_one(tmp_path: Path) -> None:
+    ids = ["run-a1", "run-a12", "run-b2"]
+    for run_id in ids:
+        with biased.start(tmp_path, run_id=run_id, probes={}):
+            pass
+    assert biased.load("run-a1", tmp_path).id == "run-a1"
+    assert biased.load("b2", tmp_path).id == "run-b2"
+    with pytest.raises(LookupError, match="2 runs match 'a1'"):
+        biased.load("a1", tmp_path)
+
+
+def test_checkpoints_artifacts_and_resume_select_with_at(tmp_path: Path) -> None:
+    source = tmp_path / "w.pt"
+    source.write_text("w")
+    with biased.start(tmp_path / "runs", directions={"loss": "min"}, probes={}) as run:
+        for step, loss in enumerate([3.0, 1.0, 2.0], 1):
+            run.log({"loss": loss}, step=step)
+            run.save_checkpoint(source, monitor="loss")
+            run.save_artifact(source, name="plot.png")
+    stored = biased.load(run.id, tmp_path / "runs")
+    assert [f.step for f in stored.checkpoints()] == [2, 3]
+    assert (stored.checkpoint(at="best").step, stored.checkpoint(at="best").value) == (2, 1.0)
+    assert [f.step for f in stored.artifacts()] == [1, 2, 3]
+    assert stored.artifact("plot.png").step == 3
+    assert stored.artifact("plot.png", at=1).path.name == "plot.png"
+    best: Any = "best"
+    with pytest.raises(ValueError, match="artifacts have no best"):
+        stored.artifact("plot.png", at=best)
+    with pytest.raises(LookupError, match=r"artifact other\.png"):
+        stored.artifact("other.png")
+
+    resumed = biased.start(tmp_path / "runs", run_id=run.id, resume="best")
+    assert (resumed.step, resumed.resume_checkpoint) == (2, stored.checkpoint(at="best").path)
+    with pytest.raises(LookupError, match="none at 1"):
+        biased.start(tmp_path / "runs", run_id=run.id, resume=1)
+    assert biased.start(tmp_path / "runs").resume_checkpoint is None

@@ -196,7 +196,7 @@ async def test_live_run_updates_and_dies(tmp_path: Path) -> None:
         wait_for_line(process, "hanging")
         # The flush thread writes within its interval
         deadline = time.monotonic() + WAIT
-        while len(biased.load(run_id, tmp_path).metric_records()) < 13:
+        while len(biased.load(run_id, tmp_path).metrics()) < 13:
             assert time.monotonic() < deadline
             time.sleep(0.2)
         app.poll()
@@ -209,7 +209,7 @@ async def test_live_run_updates_and_dies(tmp_path: Path) -> None:
         # A resume from the checkpoint at 10 redraws without the superseded steps
         process.kill()
         process.wait(WAIT)
-        assert start_toy(tmp_path, run_id, 11, "finish", "resume").wait(WAIT) == 0
+        assert start_toy(tmp_path, run_id, 11, "finish").wait(WAIT) == 0
         app.poll()
         assert [r["step"] for r in app.streams[run_id].metric_records()] == list(range(1, 12))
 

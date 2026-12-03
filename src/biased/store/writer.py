@@ -10,7 +10,6 @@ import os
 import shutil
 import time
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +28,7 @@ from biased.core.io import (
 from biased.core.layout import RunLayout, layout
 from biased.core.rules import (
     Direction,
+    FileKind,
     Keep,
     State,
     live,
@@ -40,7 +40,7 @@ from biased.core.rules import (
     update_summary,
     visible,
 )
-from biased.core.schema import FileRecord, MetricRecord, Parent, Provenance, Status, Summary
+from biased.core.schema import FileRecord, MetricRecord, Provenance, Status, Summary
 from biased.store.reader import run_dirs
 from biased.store.settings import store
 
@@ -110,7 +110,7 @@ class RunWriter:
         self,
         *,
         kind: str,
-        parents: Sequence[Parent],
+        parents: Mapping[str, str],
         tags: Sequence[str],
         directions: Mapping[str, str],
         config: Mapping[str, Any],
@@ -125,8 +125,9 @@ class RunWriter:
         ----------
         kind : str
             What the run does; ignored on resume.
-        parents : Sequence[Parent]
-            The runs this run builds on; ignored on resume.
+        parents : Mapping[str, str]
+            Parent id to the checkpoint it hands on, relative to its run directory; ignored on
+            resume.
         tags : Sequence[str]
             Free labels; ignored on resume.
         directions : Mapping[str, str]
@@ -181,7 +182,7 @@ class RunWriter:
         self.heartbeat()
         return self.segment
 
-    def _create(self, parents: Sequence[Parent], tags: Sequence[str]) -> None:
+    def _create(self, parents: Mapping[str, str], tags: Sequence[str]) -> None:
         write_json(
             self.layout.run,
             {
@@ -189,7 +190,7 @@ class RunWriter:
                 "id": self.id,
                 "kind": self.kind,
                 "created": now_iso(),
-                "parents": [asdict(parent) for parent in parents],
+                "parents": [{"id": id_, "file": file} for id_, file in parents.items()],
                 "tags": list(tags),
                 "directions": self._directions,
             },
@@ -320,7 +321,7 @@ class RunWriter:
     def store(
         self,
         source: str | os.PathLike[str],
-        kind: str,
+        kind: FileKind,
         *,
         name: str | None = None,
         step: int | None = None,
@@ -330,16 +331,16 @@ class RunWriter:
     ) -> str:
         """Store a file or directory under ``kind``, complete or absent; flushes metrics first.
 
-        Then removes the files of ``kind`` that ``keep`` does not retain (see
-        :func:`~biased.core.rules.retained`), except this one, files another run under the same
-        root names as its parent's, and files of other kinds.
+        A checkpoint then removes the older checkpoints ``keep`` does not retain (see
+        :func:`~biased.core.rules.retained`), except those another run under the same root
+        names as its parent's.
 
         Parameters
         ----------
         source : str | os.PathLike[str]
             The file or directory.
-        kind : str
-            ``checkpoint``, ``artifact``, ...
+        kind : FileKind
+            What the file is.
         name : str | None
             Its name in the run; defaults to the source's.
         step : int | None
@@ -350,8 +351,8 @@ class RunWriter:
             A metric with a direction; its last logged value is recorded with the file and
             decides :attr:`~biased.core.rules.Keep.BEST`.
         keep : Collection[Keep] | None
-            The files of ``kind`` to retain; ``None`` means ``[store.keep]``, which keeps all
-            files of kinds it does not list.
+            The checkpoints to retain; ``None`` means ``[store]`` ``keep_checkpoints``. Artifacts
+            are all retained.
 
         Returns
         -------
@@ -401,20 +402,22 @@ class RunWriter:
         self._prune(kind, policy, record["path"])
         return str(relative)
 
-    def _policy(self, kind: str, keep: Collection[Keep] | None) -> frozenset[Keep]:
-        names = store().keep.get(kind, [Keep.ALL]) if keep is None else keep
+    def _policy(self, kind: FileKind, keep: Collection[Keep] | None) -> frozenset[Keep]:
+        if kind is not FileKind.CHECKPOINT:
+            return frozenset({Keep.ALL})
+        names = store().keep_checkpoints if keep is None else keep
         if not names:
             raise ValueError(f"keep names no files of {kind} to retain")
         return frozenset(Keep(name) for name in names)
 
-    def _prune(self, kind: str, keep: frozenset[Keep], stored: str) -> None:
+    def _prune(self, kind: FileKind, keep: frozenset[Keep], stored: str) -> None:
         """Remove the files of ``kind`` that ``keep`` does not retain; see :meth:`store`.
 
         The removal records are appended before the files are deleted.
 
         Parameters
         ----------
-        kind : str
+        kind : FileKind
             The kind just stored.
         keep : frozenset[Keep]
             The policy.

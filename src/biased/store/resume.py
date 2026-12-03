@@ -1,89 +1,77 @@
-"""Where a run continues from: the file it resumes from and the files its parents hand on.
+"""Where a run continues from: the checkpoint it resumes from and those its parents hand on.
 
-Framework adapters resolve these before opening the :class:`~biased.sdk.run.Run`.
+The SDK resolves these before opening a run; every rank resolves the same.
 """
 
 from collections.abc import Sequence
 from pathlib import Path
 
 from biased.core.layout import RunLayout
-from biased.core.schema import FileRecord, Parent
-from biased.store.reader import RunReader
-
-CHECKPOINT = "checkpoint"
-
-
-def _read(directory: Path) -> RunReader:
-    reader = RunReader(directory)
-    reader.refresh()
-    return reader
+from biased.core.rules import FileKind
+from biased.core.schema import At, FileRecord, Parent
+from biased.store.reader import read_run
 
 
-def resume_point(
-    root: Path, run_id: str | None, *, path: str | None = None, kind: str = CHECKPOINT
-) -> FileRecord | None:
-    """The file of ``kind`` to resume ``run_id`` from: ``path``, else the latest.
+def resume_point(root: Path, run_id: str, at: At) -> FileRecord | None:
+    """The checkpoint that resumes ``run_id``, as ``at`` selects it.
 
     Parameters
     ----------
     root : Path
         The directory of run directories.
-    run_id : str | None
-        The run to resume; ``None`` for a new run without an id yet.
-    path : str | None
-        The file to resume from, relative to the run directory as in ``files.jsonl``; ``None``
-        means the latest file of ``kind``.
-    kind : str
-        The kind the file was stored under.
+    run_id : str
+        The run to resume.
+    at : At
+        ``"latest"``, ``"best"`` or a step.
 
     Returns
     -------
     FileRecord | None
-        ``None`` without an id, for a run not created yet, or for a run without such files.
+        ``None`` for a run not created yet, and for ``"latest"`` of a run without checkpoints.
 
     Raises
     ------
     LookupError
-        When ``path`` is given but is not a visible file of the run.
+        When the run exists but ``at`` selects no checkpoint, other than ``"latest"``.
+    ValueError
+        When ``at`` is not a selector, or ``"best"`` is ambiguous.
     """  # noqa: DOC502
-    if run_id is None:
-        return None
     directory = root / run_id
     if not RunLayout(directory).run.is_file():
         return None
-    return _read(directory).find_file(kind, path)
+    reader = read_run(directory)
+    if at == "latest" and not reader.files(FileKind.CHECKPOINT):
+        return None
+    return reader.select(FileKind.CHECKPOINT, at)
 
 
-def resolve_parents(
-    root: Path, parents: Sequence[str | Parent], *, kind: str = CHECKPOINT
-) -> list[Parent]:
-    """Each parent with the file it hands on: the named one, else its latest of ``kind``.
+def resolve_parents(root: Path, parents: Sequence[str | Parent]) -> dict[str, str]:
+    """Each parent's id with the checkpoint it hands on, as its ``at`` selects it.
 
     Parameters
     ----------
     root : Path
         The directory of run directories.
     parents : Sequence[str | Parent]
-        Parent ids, or :class:`~biased.core.schema.Parent` naming the file, relative to the
-        parent's run directory.
-    kind : str
-        The kind the files were stored under.
+        Parent ids (``at="latest"``), or :class:`~biased.core.schema.Parent`.
 
     Returns
     -------
-    list[Parent]
-        The parents in order, each with its ``file`` set.
+    dict[str, str]
+        Parent id to its checkpoint relative to the parent's run directory, in order.
 
     Raises
     ------
     LookupError
-        When a parent has no such file, or not the named one.
-    """
-    resolved = []
+        When a parent does not exist, or ``at`` selects none of its checkpoints.
+    ValueError
+        When an ``at`` is not a selector, or ``"best"`` is ambiguous.
+    """  # noqa: DOC502
+    resolved = {}
     for parent in parents:
         parent = Parent(parent) if isinstance(parent, str) else parent
-        record = _read(root / parent.id).find_file(kind, parent.file)
-        if record is None:
-            raise LookupError(f"parent {parent.id} has no {kind}")
-        resolved.append(Parent(parent.id, record["path"]))
+        directory = root / parent.id
+        if not RunLayout(directory).run.is_file():
+            raise LookupError(f"parent {parent.id} does not exist under {root}")
+        resolved[parent.id] = read_run(directory).select(FileKind.CHECKPOINT, parent.at)["path"]
     return resolved

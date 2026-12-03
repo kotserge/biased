@@ -7,14 +7,14 @@ from typing import Any
 
 import pytest
 
-from biased.core.rules import Keep, State, heartbeat_timeout
-from biased.core.schema import Parent, Provenance
+from biased.core.rules import FileKind, Keep, State, heartbeat_timeout
+from biased.core.schema import Provenance
 from biased.store.reader import RunReader
 from biased.store.writer import RunWriter
 
 NEW_RUN: dict[str, Any] = {
     "kind": "train",
-    "parents": [Parent("base", "files/checkpoint/0/3/last.ckpt")],
+    "parents": {"base": "files/checkpoint/0/3/last.ckpt"},
     "tags": ["small"],
     "directions": {"loss": "min"},
     "config": {"lr": 0.1},
@@ -40,7 +40,7 @@ def test_a_segment_records_metrics_files_and_its_end(tmp_path: Path) -> None:
     assert not writer.layout.metrics.exists()
     source = tmp_path / "model.pt"
     source.write_text("weights")
-    assert writer.store(source, "checkpoint") == "files/checkpoint/0/2/model.pt"
+    assert writer.store(source, FileKind.CHECKPOINT) == "files/checkpoint/0/2/model.pt"
     writer.finish(State.FINISHED, None, None)
 
     layout = writer.layout
@@ -84,7 +84,7 @@ def store_losses(writer: RunWriter, losses: list[float], tmp_path: Path) -> list
         writer.log({"loss": loss}, step=step)
         source = tmp_path / f"step-{step}.ckpt"
         source.write_text("weights")
-        stored.append(writer.store(source, "checkpoint", monitor="loss"))
+        stored.append(writer.store(source, FileKind.CHECKPOINT, monitor="loss"))
     return stored
 
 
@@ -92,7 +92,7 @@ def visible_paths(writer: RunWriter) -> list[str]:
     """The checkpoint paths a reader shows."""
     reader = RunReader(writer.dir)
     reader.refresh()
-    return [record["path"] for record in reader.files("checkpoint")]
+    return [record["path"] for record in reader.files(FileKind.CHECKPOINT)]
 
 
 def test_the_default_keeps_the_latest_and_the_best_checkpoint(tmp_path: Path) -> None:
@@ -101,8 +101,8 @@ def test_the_default_keeps_the_latest_and_the_best_checkpoint(tmp_path: Path) ->
     first, best, latest = store_losses(writer, [3.0, 1.0, 2.0], tmp_path)
     source = tmp_path / "plot.png"
     source.write_text("pixels")
-    writer.store(source, "artifact", step=1)
-    writer.store(source, "artifact", step=2)
+    writer.store(source, FileKind.ARTIFACT, step=1)
+    writer.store(source, FileKind.ARTIFACT, step=2)
 
     assert visible_paths(writer) == [best, latest]
     assert not (writer.dir / first).exists()
@@ -110,10 +110,10 @@ def test_the_default_keeps_the_latest_and_the_best_checkpoint(tmp_path: Path) ->
     assert not (writer.dir / first).parent.exists()
     removals = [record for record in lines(writer.layout.files) if record.get("removed")]
     assert [record["path"] for record in removals] == [first]
-    # Kinds without a [store.keep] policy keep all their files
+    # Artifacts are all kept
     reader = RunReader(writer.dir)
     reader.refresh()
-    assert len(reader.files("artifact")) == 2
+    assert len(reader.files(FileKind.ARTIFACT)) == 2
 
 
 def test_keep_all_and_a_bad_policy(tmp_path: Path) -> None:
@@ -121,14 +121,14 @@ def test_keep_all_and_a_bad_policy(tmp_path: Path) -> None:
     writer.open(**NEW_RUN, provenance={})
     source = tmp_path / "model.pt"
     source.write_text("weights")
-    writer.store(source, "checkpoint", step=1, keep=[Keep.ALL])
-    writer.store(source, "checkpoint", step=2, keep=[Keep.ALL])
+    writer.store(source, FileKind.CHECKPOINT, step=1, keep=[Keep.ALL])
+    writer.store(source, FileKind.CHECKPOINT, step=2, keep=[Keep.ALL])
     assert len(visible_paths(writer)) == 2
 
     with pytest.raises(ValueError, match="no direction"):
-        writer.store(source, "checkpoint", step=3, monitor="accuracy")
+        writer.store(source, FileKind.CHECKPOINT, step=3, monitor="accuracy")
     with pytest.raises(ValueError, match="names no files"):
-        writer.store(source, "checkpoint", step=3, keep=[])
+        writer.store(source, FileKind.CHECKPOINT, step=3, keep=[])
 
 
 def test_a_checkpoint_a_child_names_is_kept(tmp_path: Path) -> None:
@@ -136,12 +136,12 @@ def test_a_checkpoint_a_child_names_is_kept(tmp_path: Path) -> None:
     writer.open(**NEW_RUN, provenance={})
     (handed_on,) = store_losses(writer, [1.0], tmp_path)
     child = RunWriter(tmp_path / "r2", "r2")
-    named: dict[str, Any] = NEW_RUN | {"parents": [Parent("r1", handed_on)]}
+    named: dict[str, Any] = NEW_RUN | {"parents": {"r1": handed_on}}
     child.open(**named, provenance={})
 
     source = tmp_path / "model.pt"
     source.write_text("weights")
-    latest = writer.store(source, "checkpoint", step=2, keep=[Keep.LATEST])
+    latest = writer.store(source, FileKind.CHECKPOINT, step=2, keep=[Keep.LATEST])
     assert visible_paths(writer) == [handed_on, latest]
 
 
@@ -156,7 +156,7 @@ def test_files_a_resume_superseded_are_removed(tmp_path: Path) -> None:
     second.open(**resumed, provenance={})
     source = tmp_path / "model.pt"
     source.write_text("weights")
-    latest = second.store(source, "checkpoint", step=2)
+    latest = second.store(source, FileKind.CHECKPOINT, step=2)
     # The best (step 2 of segment 0) was superseded by the resume from step 1
     assert visible_paths(second) == [latest]
     assert not (second.dir / resumed_from).exists()

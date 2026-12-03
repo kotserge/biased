@@ -8,14 +8,13 @@ Examples
 >>> with biased.adapters.lightning.start(root, run_id=run_id, config=config) as session:
 ...     checkpoint = session.checkpoint(monitor="val/loss")
 ...     trainer = Trainer(logger=session.logger, callbacks=[checkpoint])
-...     trainer.fit(module, ckpt_path=session.resume_checkpoint)
+...     trainer.fit(module, ckpt_path=session.run.resume_checkpoint)
 """
 
 import os
 from collections.abc import Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Any
 
 from lightning import LightningModule, Trainer
@@ -24,11 +23,9 @@ from lightning.fabric.utilities.rank_zero import rank_zero_only
 from lightning.pytorch.callbacks import Checkpoint as LightningCheckpoint
 from lightning.pytorch.loggers import Logger as LightningLogger
 
-from biased.core.layout import layout, root_dir
 from biased.core.rules import Keep
-from biased.core.schema import Parent
+from biased.core.schema import At, Parent
 from biased.sdk.run import Run
-from biased.store.resume import CHECKPOINT, resume_point
 
 
 def _ranks() -> tuple[int, int]:
@@ -120,7 +117,7 @@ class Checkpoint(LightningCheckpoint):
         A metric with a direction, logged by validation; a checkpoint follows each validation
         (not the sanity check), so its recorded value is that validation's.
     keep : Collection[Keep] | None
-        The checkpoints to retain; ``None`` means ``[store.keep]``.
+        The checkpoints to retain; ``None`` means ``[store] keep_checkpoints``.
 
     Raises
     ------
@@ -153,8 +150,8 @@ class Checkpoint(LightningCheckpoint):
         name = f"step-{step}.ckpt"
         path = self.run.staging(name)
         trainer.save_checkpoint(path)
-        self.run.store(
-            path, CHECKPOINT, name=name, step=step, move=True, monitor=self.monitor, keep=self.keep
+        self.run.save_checkpoint(
+            path, monitor=self.monitor, keep=self.keep, name=name, step=step, move=True
         )
         self._last = step
 
@@ -207,7 +204,7 @@ class Checkpoint(LightningCheckpoint):
 
 @dataclass
 class Session:
-    """An open run and what the caller loads into Lightning.
+    """An open run and its logger; ``run.resume_checkpoint`` and ``run.parents`` say what to load.
 
     Attributes
     ----------
@@ -215,16 +212,10 @@ class Session:
         The open run.
     logger : Logger
         Pass to the ``Trainer``.
-    resume_checkpoint : Path | None
-        ``trainer.fit(ckpt_path=...)`` on resume; ``None`` for a new run or without checkpoints.
-    parent_checkpoints : dict[str, Path]
-        Per parent id, the checkpoint loaded from it; combining them is up to the caller.
     """
 
     run: Run
     logger: Logger
-    resume_checkpoint: Path | None = None
-    parent_checkpoints: dict[str, Path] = field(default_factory=dict)
 
     def checkpoint(
         self,
@@ -242,7 +233,7 @@ class Session:
         monitor : str | None
             A metric with a direction; a checkpoint follows each validation instead.
         keep : Collection[Keep] | None
-            The checkpoints to retain; ``None`` means ``[store.keep]``.
+            The checkpoints to retain; ``None`` means ``[store] keep_checkpoints``.
 
         Returns
         -------
@@ -264,34 +255,32 @@ def start(
     *,
     run_id: str | None = None,
     kind: str = "train",
-    config: Mapping[str, Any] | None = None,
     parents: Sequence[str | Parent] = (),
-    resume_from: str | None = None,
     tags: Sequence[str] = (),
+    config: Mapping[str, Any] | None = None,
     directions: Mapping[str, str] | None = None,
+    resume: At = "latest",
 ) -> Generator[Session]:
-    """Open a run for a Lightning entry point, resuming it when ``run_id`` exists.
+    """Open a run for a Lightning entry point, with the ranks Lightning's launcher sets.
 
     Parameters
     ----------
     root : str | os.PathLike[str] | None
         As for :class:`~biased.sdk.run.Run`.
     run_id : str | None
-        As for :class:`~biased.sdk.run.Run`, the run id variable included.
+        As for :class:`~biased.sdk.run.Run`.
     kind : str
+        As for :class:`~biased.sdk.run.Run`.
+    parents : Sequence[str | Parent]
+        As for :class:`~biased.sdk.run.Run`.
+    tags : Sequence[str]
         As for :class:`~biased.sdk.run.Run`.
     config : Mapping[str, Any] | None
         As for :class:`~biased.sdk.run.Run`.
-    parents : Sequence[str | Parent]
-        Parent run ids, or :class:`~biased.core.schema.Parent` to name the file to load; a bare
-        id loads the parent's latest checkpoint.
-    resume_from : str | None
-        On resume, the checkpoint to load (its path in the run, as in ``files.jsonl``); by
-        default the latest.
-    tags : Sequence[str]
-        As for :class:`~biased.sdk.run.Run`.
     directions : Mapping[str, str] | None
         As for :class:`~biased.sdk.run.Run`.
+    resume : At
+        As for :class:`~biased.sdk.run.Run`; pass ``run.resume_checkpoint`` to ``trainer.fit``.
 
     Yields
     ------
@@ -300,29 +289,23 @@ def start(
 
     Raises
     ------
+    ValueError
+        As for :class:`~biased.sdk.run.Run`.
     LookupError
-        When a named checkpoint does not exist, or a parent has no checkpoint.
+        As for :class:`~biased.sdk.run.Run`.
     """  # noqa: DOC502
     rank, local_rank = _ranks()
-    root_path = root_dir(root)
-    run_id = run_id or os.environ.get(layout().run_id_env)
-    resume = resume_point(root_path, run_id, path=resume_from, kind=CHECKPOINT)
     run = Run(
-        root_path,
+        root,
         run_id=run_id,
         kind=kind,
         parents=parents,
         tags=tags,
         config=config,
         directions=directions,
-        resumed_from=resume["step"] if resume else 0,
+        resume=resume,
         rank=rank,
         local_rank=local_rank,
     )
     with run:
-        yield Session(
-            run=run,
-            logger=Logger(run),
-            resume_checkpoint=run.dir / resume["path"] if resume else None,
-            parent_checkpoints={p.id: root_path / p.id / str(p.file) for p in run.parents},
-        )
+        yield Session(run=run, logger=Logger(run))

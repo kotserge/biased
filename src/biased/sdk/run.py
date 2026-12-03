@@ -1,4 +1,4 @@
-"""A run opened as a context manager, one segment per process lifetime.
+"""Writing a run: :func:`start` opens one as a context manager, one segment per process lifetime.
 
 The process policy around :class:`~biased.store.writer.RunWriter`: ranks, the run id of child
 processes, SIGTERM, the final state of an exception, a background flush and heartbeat, and the
@@ -24,10 +24,10 @@ from biased.collect.settings import collect
 from biased.core.clock import now_iso
 from biased.core.ids import host_name, new_id
 from biased.core.layout import layout, root_dir
-from biased.core.rules import Direction, Keep, State
-from biased.core.schema import Parent
+from biased.core.rules import Direction, FileKind, Keep, State
+from biased.core.schema import At, Parent
 from biased.sdk.settings import sdk
-from biased.store.resume import resolve_parents
+from biased.store.resume import resolve_parents, resume_point
 from biased.store.settings import store
 from biased.store.writer import RunWriter
 
@@ -46,10 +46,10 @@ def _restore_env(name: str, previous: str | None) -> None:
 
 
 class Run:
-    """One run, opened with ``with``; opening an existing id resumes it as a new segment.
+    """One run, opened with ``with``; :func:`start` makes one.
 
     Only global rank 0 writes the run; every rank writes its log, and each host's local rank 0
-    its system metrics. On other ranks :meth:`log` and :meth:`store` do nothing.
+    its system metrics. On other ranks :meth:`log` and the ``save_*`` methods do nothing.
 
     Parameters
     ----------
@@ -61,20 +61,18 @@ class Run:
     kind : str
         What the run does, such as ``train``; fixed when the run is created.
     parents : Sequence[str | Parent]
-        The runs this run builds on, each with the checkpoint it hands on: the named
-        :class:`~biased.core.schema.Parent` file, else the parent's latest; fixed when the run is
-        created. Resolved on construction, as :attr:`parents`; a parent without a checkpoint,
-        or without the named one, raises ``LookupError``.
+        The runs a new run builds on: ids, which hand on their latest checkpoint, or
+        :class:`~biased.core.schema.Parent` with ``at``; fixed when the run is created.
     tags : Sequence[str]
         Free labels; fixed when the run is created.
     config : Mapping[str, Any] | None
         This segment's resolved config, a nested mapping of YAML-safe values.
     directions : Mapping[str, str] | None
-        Metric name to ``"min"`` or ``"max"``, which decides its best value in the summary;
-        fixed when the run is created.
-    resumed_from : int
-        On resume, the step of the loaded checkpoint; every earlier record with a larger step is
-        hidden. Ignored for a new run.
+        Metric name to ``"min"`` or ``"max"``, which decides its best value in the summary and
+        the best checkpoint; fixed when the run is created.
+    resume : At
+        For an existing run, the checkpoint to continue from; records after its step are
+        hidden. Without checkpoints, ``"latest"`` continues from step 0.
     rank : int | None
         This process's global rank; ``None`` reads ``RANK``.
     local_rank : int | None
@@ -90,7 +88,10 @@ class Run:
     Raises
     ------
     ValueError
-        On a rank other than 0 without an id.
+        On a rank other than 0 without an id, or for a ``resume`` or ``at`` that is not a
+        selector.
+    LookupError
+        When ``resume`` or a parent's ``at`` selects no checkpoint, or a parent does not exist.
     """
 
     def __init__(
@@ -103,7 +104,7 @@ class Run:
         tags: Sequence[str] = (),
         config: Mapping[str, Any] | None = None,
         directions: Mapping[str, str] | None = None,
-        resumed_from: int = 0,
+        resume: At = "latest",
         rank: int | None = None,
         local_rank: int | None = None,
         provenance: Mapping[str, ProvenanceProvider] | None = None,
@@ -122,11 +123,13 @@ class Run:
         self.layout = self.writer.layout
 
         self.kind = kind
-        self.parents = resolve_parents(root_dir(root), parents)
+        self._parents = resolve_parents(root_dir(root), parents)
         self._tags = list(tags)
         self._config = dict(config or {})
         self._directions = {name: str(Direction(d)) for name, d in (directions or {}).items()}
-        self._resumed_from = resumed_from
+        point = resume_point(root_dir(root), self.id, resume)
+        self._resumed_from = point["step"] if point else 0
+        self._resume_checkpoint = self.dir.absolute() / point["path"] if point else None
         self._provenance = provenance
         self._probes = probes
         self._console = console
@@ -148,8 +151,19 @@ class Run:
 
     @property
     def step(self) -> int:
-        """The segment's last logged step, else the step it resumed from."""
-        return self.writer.step if self.is_writer else self._resumed_from
+        """The segment's last logged step, else the step it resumed from (also before ``with``)."""
+        return self.writer.step if self.segment >= 0 else self._resumed_from
+
+    @property
+    def resume_checkpoint(self) -> Path | None:
+        """The checkpoint to load to continue; ``None`` for a new run or none to resume from."""
+        return self._resume_checkpoint
+
+    @property
+    def parents(self) -> dict[str, Path]:
+        """Per parent id, the checkpoint it hands on."""
+        root = self.dir.absolute().parent
+        return {parent: root / parent / file for parent, file in self._parents.items()}
 
     # __ Lifecycle _______
 
@@ -257,7 +271,7 @@ class Run:
         sources = provenance.providers() if self._provenance is None else self._provenance
         self.writer.open(
             kind=self.kind,
-            parents=self.parents,
+            parents=self._parents,
             tags=self._tags,
             directions=self._directions,
             config=self._config,
@@ -363,55 +377,183 @@ class Run:
         """
         return self.writer.staging(name)
 
-    def store(
+    def save_checkpoint(
         self,
         source: str | os.PathLike[str],
-        kind: str,
         *,
+        monitor: str | None = None,
+        keep: Collection[Keep] | None = None,
         name: str | None = None,
         step: int | None = None,
         move: bool = False,
-        monitor: str | None = None,
-        keep: Collection[Keep] | None = None,
-    ) -> str | None:
-        """Store a file or directory with the run under ``kind``; it is complete or absent.
+    ) -> Path | None:
+        """Save a checkpoint file or directory with the run; it is complete or absent.
 
-        Then removes the older files of ``kind`` that ``keep`` does not retain; see
-        :meth:`~biased.store.writer.RunWriter.store`.
+        Then removes the older checkpoints ``keep`` does not retain, except those another run
+        names as its parent's; see :meth:`~biased.store.writer.RunWriter.store`.
 
         Parameters
         ----------
         source : str | os.PathLike[str]
             The file or directory.
-        kind : str
-            ``checkpoint``, ``artifact``, ...
+        monitor : str | None
+            A metric with a direction; its last logged value is recorded with the checkpoint and
+            decides ``at="best"``.
+        keep : Collection[Keep] | None
+            The checkpoints to retain; ``None`` means ``[store]`` ``keep_checkpoints``.
         name : str | None
             Its name in the run; defaults to the source's.
         step : int | None
             The step it belongs to; defaults to :attr:`step`.
         move : bool
             Move instead of copy; ``source`` must not be used afterwards.
-        monitor : str | None
-            A metric with a direction; its last logged value decides
-            :attr:`~biased.core.rules.Keep.BEST`.
-        keep : Collection[Keep] | None
-            The files of ``kind`` to retain; ``None`` means ``[store.keep]``.
 
         Returns
         -------
-        str | None
-            The stored path relative to the run directory; ``None`` on ranks other than 0.
+        Path | None
+            The saved checkpoint; ``None`` on ranks other than 0.
 
         Raises
         ------
         FileExistsError
-            When this segment already stored ``name`` under ``kind`` at that step.
+            When this segment already saved ``name`` at that step.
         ValueError
             When ``monitor`` has no direction, or ``keep`` is empty.
         """  # noqa: DOC502
+        return self._save(
+            source,
+            FileKind.CHECKPOINT,
+            name=name,
+            step=step,
+            move=move,
+            monitor=monitor,
+            keep=keep,
+        )
+
+    def save_artifact(
+        self,
+        source: str | os.PathLike[str],
+        *,
+        name: str | None = None,
+        step: int | None = None,
+        move: bool = False,
+    ) -> Path | None:
+        """Save an artifact (a plot, predictions, an export) with the run; all are kept.
+
+        Parameters
+        ----------
+        source : str | os.PathLike[str]
+            The file or directory.
+        name : str | None
+            Its name in the run, by which it is loaded; defaults to the source's.
+        step : int | None
+            The step it belongs to; defaults to :attr:`step`.
+        move : bool
+            Move instead of copy; ``source`` must not be used afterwards.
+
+        Returns
+        -------
+        Path | None
+            The saved artifact; ``None`` on ranks other than 0.
+
+        Raises
+        ------
+        FileExistsError
+            When this segment already saved ``name`` at that step.
+        """  # noqa: DOC502
+        return self._save(source, FileKind.ARTIFACT, name=name, step=step, move=move)
+
+    def _save(
+        self,
+        source: str | os.PathLike[str],
+        kind: FileKind,
+        *,
+        name: str | None,
+        step: int | None,
+        move: bool,
+        monitor: str | None = None,
+        keep: Collection[Keep] | None = None,
+    ) -> Path | None:
         if not self.is_writer:
             return None
         with self._lock:
-            return self.writer.store(
+            relative = self.writer.store(
                 source, kind, name=name, step=step, move=move, monitor=monitor, keep=keep
             )
+        return self.dir.absolute() / relative
+
+
+def start(
+    root: str | os.PathLike[str] | None = None,
+    *,
+    run_id: str | None = None,
+    kind: str = "train",
+    parents: Sequence[str | Parent] = (),
+    tags: Sequence[str] = (),
+    config: Mapping[str, Any] | None = None,
+    directions: Mapping[str, str] | None = None,
+    resume: At = "latest",
+    rank: int | None = None,
+    local_rank: int | None = None,
+    provenance: Mapping[str, ProvenanceProvider] | None = None,
+    probes: Mapping[str, Probe] | None = None,
+    console: Console | None = None,
+) -> Run:
+    """Create the run ``run_id``, or resume it as a new segment; open it with ``with``.
+
+    Parameters
+    ----------
+    root : str | os.PathLike[str] | None
+        As for :class:`Run`.
+    run_id : str | None
+        As for :class:`Run`.
+    kind : str
+        As for :class:`Run`.
+    parents : Sequence[str | Parent]
+        As for :class:`Run`.
+    tags : Sequence[str]
+        As for :class:`Run`.
+    config : Mapping[str, Any] | None
+        As for :class:`Run`.
+    directions : Mapping[str, str] | None
+        As for :class:`Run`.
+    resume : At
+        As for :class:`Run`.
+    rank : int | None
+        As for :class:`Run`.
+    local_rank : int | None
+        As for :class:`Run`.
+    provenance : Mapping[str, ProvenanceProvider] | None
+        As for :class:`Run`.
+    probes : Mapping[str, Probe] | None
+        As for :class:`Run`.
+    console : Console | None
+        As for :class:`Run`.
+
+    Returns
+    -------
+    Run
+        Not open yet.
+
+    Raises
+    ------
+    ValueError
+        As for :class:`Run`.
+    LookupError
+        As for :class:`Run`.
+    """  # noqa: DOC502
+    return Run(
+        root,
+        run_id=run_id,
+        kind=kind,
+        parents=parents,
+        tags=tags,
+        config=config,
+        directions=directions,
+        resume=resume,
+        rank=rank,
+        local_rank=local_rank,
+        provenance=provenance,
+        probes=probes,
+        console=console,
+    )

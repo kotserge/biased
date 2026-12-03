@@ -9,7 +9,7 @@ from textual.app import ComposeResult
 from textual.geometry import Size
 from textual.widget import Widget
 
-from biased.sdk.query import StoredRun, describe, flatten
+from biased.sdk.query import describe, flatten
 from biased.tui.settings import tui
 from biased.tui.views.base import Context, View, line_range
 from biased.tui.widgets import ScrollPane
@@ -233,7 +233,7 @@ class OverviewView(View):
         if context.highlighted is None:
             widget.show([], None)
             return
-        run = StoredRun(context.root / context.highlighted)
+        run = context.load(context.highlighted)
         description = describe(run, context.index.children(context.highlighted))
         traceback = description.pop("traceback")
         files = description.pop("files")

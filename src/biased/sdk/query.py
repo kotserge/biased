@@ -1,17 +1,20 @@
-"""The query API: runs and their records as pandas tables, and the overview of a run.
+"""Reading runs: :func:`load` one, :func:`runs` as a table; the overview of a run.
 
 Built on :mod:`biased.store.reader`; the CLI and the explorer show :func:`describe`.
 """
 
 import os
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 
-from biased.core.layout import root_dir
-from biased.store.reader import RunReader, find_dir, run_dirs
+from biased.core.rules import FileKind, State, select
+from biased.core.schema import At, FileRecord, Summary, Value
+from biased.store.reader import RunReader, children, find_dir, read_run, run_dirs
 
 # The fields of status.json that describe() shows
 STATUS_KEYS = ("segment", "host", "reason", "ended")
@@ -44,8 +47,33 @@ def flatten(mapping: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
     return flat
 
 
-class StoredRun(RunReader):
-    """One run directory as it is on disk now, with its metrics and samples as tables.
+@dataclass(frozen=True)
+class StoredFile:
+    """A saved checkpoint or artifact.
+
+    Attributes
+    ----------
+    path : Path
+        The file or directory, absolute.
+    name : str
+        Its name in the run.
+    step : int
+        The step it belongs to.
+    segment : int
+        The segment that saved it.
+    value : Value
+        The monitored metric's value when a checkpoint was saved; else ``None``.
+    """
+
+    path: Path
+    name: str
+    step: int
+    segment: int
+    value: Value = None
+
+
+class StoredRun:
+    """One run as it was on disk when loaded; :func:`load` makes one.
 
     Fails as :class:`~biased.store.reader.RunReader` does.
 
@@ -56,8 +84,102 @@ class StoredRun(RunReader):
     """
 
     def __init__(self, dir: Path) -> None:  # noqa: A002
-        super().__init__(dir)
-        self.refresh()
+        self.dir = dir.absolute()
+        self._reader = read_run(self.dir)
+
+    @property
+    def id(self) -> str:
+        """The run id."""
+        return self._reader.id
+
+    @property
+    def kind(self) -> str:
+        """What the run does, such as ``train``."""
+        return self._reader.meta["kind"]
+
+    @property
+    def tags(self) -> list[str]:
+        """Its free labels."""
+        return self._reader.meta["tags"]
+
+    @property
+    def created(self) -> datetime:
+        """When the run was created, in UTC."""
+        return datetime.fromisoformat(self._reader.meta["created"])
+
+    @property
+    def state(self) -> State:
+        """The state, ``dead`` for a running run with a stale heartbeat."""
+        return self._reader.state
+
+    @property
+    def reason(self) -> str | None:
+        """What ended the latest segment, such as a signal or an exception; ``None`` if finished."""
+        status = self._reader.status
+        return status["reason"] if status else None
+
+    @property
+    def traceback(self) -> str | None:
+        """The traceback of a failed run; else ``None``."""
+        status = self._reader.status
+        return status["traceback"] if status else None
+
+    @property
+    def parents(self) -> dict[str, Path]:
+        """Per parent id, the checkpoint it handed on."""
+        root = self.dir.parent
+        return {p["id"]: root / p["id"] / p["file"] for p in self._reader.meta["parents"]}
+
+    def children(self) -> list[str]:
+        """The ids of the runs under the same root naming this run as a parent.
+
+        Returns
+        -------
+        list[str]
+            Oldest first.
+        """
+        return children(self.id, self.dir.parent)
+
+    def config(self, segment: int = -1) -> dict[str, Any]:
+        """The config of ``segment``, by default the latest.
+
+        Parameters
+        ----------
+        segment : int
+            A segment number; negative counts from the latest.
+
+        Returns
+        -------
+        dict[str, Any]
+            Empty before the first segment is written.
+        """
+        return self._reader.config(segment)
+
+    def provenance(self, segment: int = -1) -> dict[str, dict[str, Any]]:
+        """What the providers recorded about ``segment``, by default the latest.
+
+        Parameters
+        ----------
+        segment : int
+            A segment number; negative counts from the latest.
+
+        Returns
+        -------
+        dict[str, dict[str, Any]]
+            Provider name to its values; empty before the first segment is written.
+        """
+        segments = self._reader.segments
+        return segments[segment]["provenance"] if segments else {}
+
+    def summary(self) -> Summary:
+        """Per metric, its last and best value and their steps.
+
+        Returns
+        -------
+        Summary
+            Over the visible records; empty before any.
+        """
+        return self._reader.summary()
 
     def metrics(self) -> pd.DataFrame:
         """The visible metrics: columns ``segment``, ``step``, ``time`` and one per metric.
@@ -65,11 +187,11 @@ class StoredRun(RunReader):
         Returns
         -------
         pd.DataFrame
-            One row per visible record; a metric missing from a record is NaN.
+            One row per ``log`` call; a metric missing from it is NaN.
         """
         rows = [
             {"segment": r["segment"], "step": r["step"], "time": r["time"], **r["values"]}
-            for r in self.metric_records()
+            for r in self._reader.metric_records()
         ]
         return pd.DataFrame(rows, columns=None if rows else ["segment", "step", "time"])
 
@@ -82,44 +204,106 @@ class StoredRun(RunReader):
             By host name; ``time`` is seconds since the epoch.
         """
         tables = {}
-        for host, samples in self.system_samples().items():
+        for host, samples in self._reader.system_samples().items():
             rows = [{"time": r["time"], **r["values"]} for r in samples]
             tables[host] = pd.DataFrame(rows)
         return tables
 
+    def logs(self) -> list[Path]:
+        """The console logs, by rank, then host.
 
-def load(run_id: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
-    """The run ``run_id`` under ``root``.
+        Returns
+        -------
+        list[Path]
+            One per process that ran.
+        """
+        return self._reader.logs()
+
+    def checkpoint(self, at: At = "latest") -> StoredFile:
+        """The checkpoint ``at`` selects.
+
+        Parameters
+        ----------
+        at : At
+            ``"latest"``, ``"best"`` (by the value recorded with ``monitor``) or a step.
+
+        Returns
+        -------
+        StoredFile
+            The checkpoint.
+
+        Raises
+        ------
+        LookupError
+            When no checkpoint matches; lists the saved steps.
+        ValueError
+            When ``at`` is not a selector, or values of several metrics make ``"best"``
+            ambiguous.
+        """  # noqa: DOC502
+        return self._stored(self._reader.select(FileKind.CHECKPOINT, at))
+
+    def checkpoints(self) -> list[StoredFile]:
+        """The checkpoints kept.
+
+        Returns
+        -------
+        list[StoredFile]
+            In the order saved.
+        """
+        return [self._stored(r) for r in self._reader.files(FileKind.CHECKPOINT)]
+
+    def artifact(self, name: str, at: int | Literal["latest"] = "latest") -> StoredFile:
+        """The artifact saved as ``name``, at the latest step or at the given one.
+
+        Parameters
+        ----------
+        name : str
+            Its name in the run.
+        at : int | Literal["latest"]
+            ``"latest"`` or a step.
+
+        Returns
+        -------
+        StoredFile
+            The artifact.
+
+        Raises
+        ------
+        LookupError
+            When no artifact ``name`` matches; lists its saved steps.
+        ValueError
+            When ``at`` is not ``"latest"`` or a step.
+        """
+        if at == "best":
+            raise ValueError("artifacts have no best; use 'latest' or a step")
+        records = [r for r in self._reader.files(FileKind.ARTIFACT) if Path(r["path"]).name == name]
+        try:
+            return self._stored(select(records, at, {}))
+        except LookupError as error:
+            raise LookupError(f"{self.id} artifact {name}: {error}") from None
+
+    def artifacts(self) -> list[StoredFile]:
+        """The artifacts.
+
+        Returns
+        -------
+        list[StoredFile]
+            In the order saved.
+        """
+        return [self._stored(r) for r in self._reader.files(FileKind.ARTIFACT)]
+
+    def _stored(self, record: FileRecord) -> StoredFile:
+        path = self.dir / record["path"]
+        return StoredFile(path, path.name, record["step"], record["segment"], record.get("value"))
+
+
+def load(ref: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
+    """The run with id ``ref``, else the one run whose id contains ``ref``.
 
     Parameters
     ----------
-    run_id : str
-        The full run id.
-    root : str | os.PathLike[str] | None
-        The directory of run directories; ``None`` as for :func:`~biased.core.layout.root_dir`.
-
-    Returns
-    -------
-    StoredRun
-        The run as it is on disk now.
-
-    Raises
-    ------
-    FileNotFoundError
-        When the run does not exist.
-    ValueError
-        When the run was written in another format version than ``[layout]`` names.
-    """  # noqa: DOC502
-    return StoredRun(root_dir(root) / run_id)
-
-
-def find(text: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
-    """The one run whose id contains ``text``.
-
-    Parameters
-    ----------
-    text : str
-        The id or a unique part of it.
+    ref : str
+        The run id or a unique part of it.
     root : str | os.PathLike[str] | None
         The directory of run directories; ``None`` as for :func:`~biased.core.layout.root_dir`.
 
@@ -131,12 +315,14 @@ def find(text: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
     Raises
     ------
     LookupError
-        When no run or more than one matches.
+        When no id equals ``ref`` and not exactly one contains it; lists the matches.
+    ValueError
+        When the run was written in another format version than ``[layout]`` names.
     """  # noqa: DOC502
-    return StoredRun(find_dir(text, root))
+    return StoredRun(find_dir(ref, root))
 
 
-def describe(run: StoredRun, children: list[str]) -> dict[str, Any]:
+def describe(run: RunReader, children: list[str]) -> dict[str, Any]:
     """A YAML-safe overview of ``run`` with ``children`` (the ids of its child runs).
 
     Holds status, parents and children, the provenance of the latest segment, summary, files,
@@ -144,8 +330,8 @@ def describe(run: StoredRun, children: list[str]) -> dict[str, Any]:
 
     Parameters
     ----------
-    run : StoredRun
-        The run.
+    run : RunReader
+        The run, refreshed.
     children : list[str]
         The ids of the runs naming ``run`` as a parent.
 
@@ -195,7 +381,7 @@ def runs(root: str | os.PathLike[str] | None = None) -> pd.DataFrame:
     """
     rows = []
     for path in run_dirs(root):
-        run = StoredRun(path)
+        run = read_run(path)
         meta = run.meta
         rows.append(
             {

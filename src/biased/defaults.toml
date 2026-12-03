@@ -32,11 +32,9 @@ log_marker = "--- biased start {started} pid {pid} ---"
 [store]
 # Seconds between heartbeats; written into status.json for readers
 heartbeat_interval = 5.0
-
-# Per file kind, the stored files a newer store of that kind leaves: "latest", "best" (the
-# best value of the metric the store monitors), or "all"; kinds not listed keep all
-[store.keep]
-checkpoint = ["latest", "best"]
+# The checkpoints a newer one leaves: "latest", "best" (by the value of the metric it
+# monitors), or "all"; artifacts are all kept
+keep_checkpoints = ["latest", "best"]
 
 [sdk]
 # Seconds between flushes of buffered metrics and summary.json

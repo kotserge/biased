@@ -132,7 +132,7 @@ def test_a_run_writes_each_providers_values_and_files(tmp_path: Path) -> None:
         "raises": {"error": "RuntimeError: no luck"},
     }
     assert (layout.provenance_dir(0, "mine") / "notes" / "a.txt").read_bytes() == b"hello"
-    assert biased.load(run.id, tmp_path).segments[0]["provenance"]["mine"]
+    assert biased.load(run.id, tmp_path).provenance(segment=0)["mine"]
 
 
 def test_the_builtin_providers_outside_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

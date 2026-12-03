@@ -7,7 +7,16 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from biased.core.schema import FileRecord, MetricRecord, RunMeta, Segment, Status, Summary, Value
+from biased.core.schema import (
+    At,
+    FileRecord,
+    MetricRecord,
+    RunMeta,
+    Segment,
+    Status,
+    Summary,
+    Value,
+)
 from biased.core.settings import section
 
 
@@ -206,6 +215,13 @@ def visible[T: MetricRecord | FileRecord](
 # __ Retention _______
 
 
+class FileKind(StrEnum):
+    """The kinds of stored files, as ``kind`` in ``files.jsonl``."""
+
+    CHECKPOINT = "checkpoint"
+    ARTIFACT = "artifact"
+
+
 class Keep(StrEnum):
     """Which stored files of a kind a newer store of that kind leaves."""
 
@@ -308,6 +324,49 @@ def retained(
     if Keep.BEST in keep:
         kept |= {record["path"] for record in best_files(records, directions).values()}
     return kept
+
+
+def select(records: Sequence[FileRecord], at: At, directions: Mapping[str, str]) -> FileRecord:
+    """The file of ``records`` that ``at`` selects.
+
+    Parameters
+    ----------
+    records : Sequence[FileRecord]
+        Visible stored files of one kind, in stream order.
+    at : At
+        ``"latest"``: the largest step; ``"best"``: the best recorded value (see
+        :func:`best_files`); a step: the file stored at it, the latest of several.
+    directions : Mapping[str, str]
+        Metric name to ``min`` or ``max``.
+
+    Returns
+    -------
+    FileRecord
+        The selected file.
+
+    Raises
+    ------
+    LookupError
+        When no file matches.
+    ValueError
+        When ``at`` is none of the above, or ``"best"`` finds values of several metrics.
+    """
+    steps = sorted({record["step"] for record in records})
+    match at:
+        case "latest":
+            chosen = latest(records)
+        case "best":
+            best = best_files(records, directions)
+            if len(best) > 1:
+                raise ValueError(f"best is ambiguous: values of {sorted(best)} were recorded")
+            chosen = next(iter(best.values()), None)
+        case int() if not isinstance(at, bool):
+            chosen = latest([record for record in records if record["step"] == at])
+        case _:
+            raise ValueError(f"unsupported at: {at!r}; use 'latest', 'best' or a step")
+    if chosen is None:
+        raise LookupError(f"none at {at!r} among the stored steps {steps}")
+    return chosen
 
 
 # __ State _______

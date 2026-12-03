@@ -30,7 +30,7 @@ def test_a_reader_refresh_reads_only_what_was_appended(tmp_path: Path) -> None:
     writer = RunWriter(tmp_path / "r1", "r1")
     writer.open(
         kind="train",
-        parents=[],
+        parents={},
         tags=[],
         directions={},
         config={"lr": 0.1},

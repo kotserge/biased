@@ -10,7 +10,7 @@ class StoreSettings:
     """The ``[store]`` settings; see ``defaults.toml``."""
 
     heartbeat_interval: float
-    keep: dict[str, list[str]]
+    keep_checkpoints: list[str]
 
 
 def store() -> StoreSettings:

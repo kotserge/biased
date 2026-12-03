@@ -47,7 +47,7 @@ def _fit(root: Path, steps: int, run_id: str | None = None, parents: Sequence[st
             enable_progress_bar=False,
             enable_model_summary=False,
         )
-        trainer.fit(Toy(), ckpt_path=session.resume_checkpoint)
+        trainer.fit(Toy(), ckpt_path=session.run.resume_checkpoint)
         return session.run.id
 
 
@@ -57,19 +57,18 @@ def test_fit_resume_and_child(tmp_path: Path) -> None:
     assert run.state is biased.State.FINISHED
     assert list(run.metrics()["step"]) == [1, 2, 3, 4]
     # Nothing monitored: the default retention leaves the latest only
-    assert [f["step"] for f in run.files("checkpoint")] == [4]
+    assert [f.step for f in run.checkpoints()] == [4]
 
     _fit(tmp_path, 6, run_id)
     run = biased.load(run_id, tmp_path)
-    assert run.resumed_from == [None, 4]
-    assert list(run.metrics()["step"]) == [1, 2, 3, 4, 5, 6]
-    assert [f["step"] for f in run.files("checkpoint")] == [6]
+    metrics = run.metrics()
+    assert list(metrics["step"]) == [1, 2, 3, 4, 5, 6]
+    assert set(metrics[metrics["step"] > 4]["segment"]) == {1}
+    assert [f.step for f in run.checkpoints()] == [6]
 
     child = biased.load(_fit(tmp_path, 2, parents=[run_id]), tmp_path)
-    latest = run.latest_file("checkpoint")
-    assert latest is not None
-    assert child.meta["parents"] == [{"id": run_id, "file": latest["path"]}]
-    assert biased.children(run_id, tmp_path) == [child.id]
+    assert child.parents == {run_id: run.checkpoint().path}
+    assert run.children() == [child.id]
 
 
 class Validated(Toy):
@@ -103,7 +102,8 @@ def test_a_monitored_checkpoint_follows_each_validation(tmp_path: Path) -> None:
 
     run = biased.load(run_id, tmp_path)
     metrics = run.metrics().dropna(subset=["val/loss"]).set_index("step")["val/loss"]
-    files = run.files("checkpoint")
-    assert [f["step"] for f in files] == [2, 4, 6]
+    files = run.checkpoints()
+    assert [f.step for f in files] == [2, 4, 6]
     # Each checkpoint records the validation of its own step
-    assert [f.get("value") for f in files] == [metrics[f["step"]] for f in files]
+    assert [f.value for f in files] == [metrics[f.step] for f in files]
+    assert run.checkpoint(at="best").value == metrics.min()

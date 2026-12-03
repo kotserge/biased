@@ -5,8 +5,8 @@ import argparse
 import yaml
 
 from biased.cli.common import Commands, root_option
-from biased.sdk.query import describe, find
-from biased.store.reader import children
+from biased.sdk.query import describe
+from biased.store.reader import children, find_dir, read_run
 
 
 def register(commands: Commands) -> None:
@@ -30,7 +30,7 @@ def run(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         The parsed arguments: ``id`` and ``root``.
     """
-    stored = find(args.id, args.root)
+    stored = read_run(find_dir(args.id, args.root))
     description = describe(stored, children(stored.id, args.root))
     traceback = description.pop("traceback")
     print(yaml.safe_dump(description, sort_keys=False), end="")

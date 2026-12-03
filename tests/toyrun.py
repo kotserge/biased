@@ -9,10 +9,10 @@ TOY = Path(__file__).with_name("toy.py")
 WAIT = 20.0
 
 
-def start_toy(root: Path, run_id: str, steps: int, mode: str, *extra: str) -> subprocess.Popen[str]:
+def start_toy(root: Path, run_id: str, steps: int, mode: str) -> subprocess.Popen[str]:
     """Start ``toy.py`` with its arguments; its output is piped to ``stdout``."""
     return subprocess.Popen(
-        [sys.executable, str(TOY), str(root), run_id, str(steps), mode, *extra],
+        [sys.executable, str(TOY), str(root), run_id, str(steps), mode],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

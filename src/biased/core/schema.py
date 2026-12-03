@@ -6,17 +6,19 @@ format rather than validate it.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 type Value = float | int | None
+# Which stored checkpoint: the latest, the best by its recorded value, or the one at a step
+type At = int | Literal["latest", "best"]
 
 
 @dataclass(frozen=True)
 class Parent:
-    """A run this run builds on, and the file loaded from it (relative to its run directory)."""
+    """A run a new run builds on, and which of its checkpoints it hands on."""
 
     id: str
-    file: str | None = None
+    at: At = "latest"
 
 
 @dataclass(frozen=True)
@@ -37,10 +39,11 @@ class Provenance:
 
 
 class ParentRecord(TypedDict):
-    """A :class:`Parent` in ``run.json``."""
+    """A parent in ``run.json``: its id and the checkpoint it handed on."""
 
     id: str
-    file: str | None
+    # Relative to the parent's run directory, as in its files.jsonl
+    file: str
 
 
 class RunMeta(TypedDict):

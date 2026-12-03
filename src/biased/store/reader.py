@@ -16,15 +16,17 @@ import yaml
 from biased.core.io import Tail, read_json, read_segments
 from biased.core.layout import RunLayout, layout, root_dir
 from biased.core.rules import (
+    FileKind,
     State,
-    latest,
     live,
     names_parent,
     resume_steps,
     run_state,
+    select,
     visible,
 )
 from biased.core.schema import (
+    At,
     FileRecord,
     MetricRecord,
     RunMeta,
@@ -90,7 +92,7 @@ def read_meta(run: RunLayout) -> RunMeta | None:
 
 
 def find_dir(text: str, root: str | os.PathLike[str] | None = None) -> Path:
-    """The directory of the one run whose id contains ``text``.
+    """The directory of the run with id ``text``, else of the one run whose id contains it.
 
     Parameters
     ----------
@@ -107,11 +109,16 @@ def find_dir(text: str, root: str | os.PathLike[str] | None = None) -> Path:
     Raises
     ------
     LookupError
-        When no run or more than one matches.
+        When no id equals ``text`` and not exactly one contains it; lists the matches.
     """
-    matches = [path for path in run_dirs(root) if text in path.name]
+    paths = list(run_dirs(root))
+    for path in paths:
+        if path.name == text:
+            return path
+    matches = [path for path in paths if text in path.name]
     if len(matches) != 1:
-        raise LookupError(f"{len(matches)} runs match {text!r}")
+        names = "".join(f"\n  {path.name}" for path in matches)
+        raise LookupError(f"{len(matches)} runs match {text!r}{names}")
     return matches[0]
 
 
@@ -400,47 +407,32 @@ class RunReader:
         records = visible(live(self._files), self.resumed_from)
         return [record for record in records if kind is None or record["kind"] == kind]
 
-    def latest_file(self, kind: str) -> FileRecord | None:
-        """The visible file of ``kind`` with the largest step, the later record on a tie.
+    def select(self, kind: FileKind, at: At) -> FileRecord:
+        """The visible file of ``kind`` that ``at`` selects; see :func:`~biased.core.rules.select`.
 
         Parameters
         ----------
-        kind : str
+        kind : FileKind
             The kind the file was stored under.
+        at : At
+            ``"latest"``, ``"best"`` or a step.
 
         Returns
         -------
-        FileRecord | None
-            ``None`` without a visible file of ``kind``.
-        """
-        return latest(self.files(kind))
-
-    def find_file(self, kind: str, path: str | None = None) -> FileRecord | None:
-        """The visible file of ``kind`` at ``path`` (as in ``files.jsonl``), else the latest.
-
-        Parameters
-        ----------
-        kind : str
-            The kind the file was stored under.
-        path : str | None
-            The file, relative to the run directory; ``None`` means the latest of ``kind``.
-
-        Returns
-        -------
-        FileRecord | None
-            ``None`` only for no ``path`` and no visible file of ``kind``.
+        FileRecord
+            The selected file.
 
         Raises
         ------
         LookupError
-            When ``path`` is given but is not a visible file of ``kind``.
-        """
-        if path is None:
-            return self.latest_file(kind)
-        for record in self.files(kind):
-            if record["path"] == path:
-                return record
-        raise LookupError(f"{self.id} has no {kind} {path}")
+            When no file matches; names the run.
+        ValueError
+            When ``at`` is not a selector, or ``"best"`` is ambiguous.
+        """  # noqa: DOC502
+        try:
+            return select(self.files(kind), at, self.meta["directions"])
+        except LookupError as error:
+            raise LookupError(f"{self.id} {kind}: {error}") from None
 
     def system_samples(self) -> dict[str, list[SystemSample]]:
         """Per host, its system samples read so far.
@@ -461,3 +453,23 @@ class RunReader:
             The console logs present.
         """
         return self.layout.log_files()
+
+
+def read_run(directory: Path) -> RunReader:
+    """The run in ``directory``, read once.
+
+    Fails as :class:`RunReader` does.
+
+    Parameters
+    ----------
+    directory : Path
+        The run directory.
+
+    Returns
+    -------
+    RunReader
+        Refreshed once.
+    """
+    reader = RunReader(directory)
+    reader.refresh()
+    return reader
