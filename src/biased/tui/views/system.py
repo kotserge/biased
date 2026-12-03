@@ -26,7 +26,7 @@ class SystemView(ChartView):
             Per host, its quantities in order of first appearance; empty without a run.
         """
         run_id = context.highlighted
-        system = context.load(run_id).system if run_id else {}
+        system = context.load(run_id).system_samples() if run_id else {}
         return [
             f"{host} {quantity}"
             for host, samples in system.items()
@@ -48,7 +48,7 @@ class SystemView(ChartView):
         assert context.highlighted is not None
         # Host names hold no spaces; quantities are psutil and NVML keys
         host, quantity = name.split(" ", 1)
-        samples = context.load(context.highlighted).system[host]
+        samples = context.load(context.highlighted).system_samples()[host]
         origin = samples[0]["time"]
         points = [(s["time"], s["values"].get(quantity)) for s in samples]
         xs = [(t - origin) / 60 for t, v in points if v is not None]

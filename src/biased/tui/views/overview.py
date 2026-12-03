@@ -10,7 +10,7 @@ from textual.app import ComposeResult
 from textual.widget import Widget
 from textual.widgets import Static
 
-from biased.read.stored import StoredRun, describe, flatten
+from biased.sdk.query import StoredRun, describe, flatten
 from biased.tui.settings import tui
 from biased.tui.views.base import Context, View, line_range
 from biased.tui.widgets import ScrollPane

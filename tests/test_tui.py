@@ -17,7 +17,7 @@ from biased.core.clock import now_iso
 from biased.core.ids import new_id
 from biased.core.layout import RunLayout, layout
 from biased.core.schema import RunMeta, Status
-from biased.read.live import Index
+from biased.store.reader import Index
 from biased.tui.app import Explorer, terminal_theme
 from biased.tui.logtext import as_terminal_shows
 from biased.tui.settings import tui
@@ -184,14 +184,14 @@ async def test_live_run_updates_and_dies(tmp_path: Path) -> None:
         assert app.highlighted == run_id
         # The poll after the run appears reads the highlighted run's streams
         app.poll()
-        assert app.streams[run_id].visible()[-1]["step"] == 13
+        assert app.streams[run_id].metric_records()[-1]["step"] == 13
 
         # A resume from the checkpoint at 10 redraws without the superseded steps
         process.kill()
         process.wait(WAIT)
         assert start_toy(tmp_path, run_id, 11, "finish", "resume").wait(WAIT) == 0
         app.poll()
-        assert [r["step"] for r in app.streams[run_id].visible()] == list(range(1, 12))
+        assert [r["step"] for r in app.streams[run_id].metric_records()] == list(range(1, 12))
 
         # SIGKILL leaves a stale heartbeat
         second = biased.new_id()

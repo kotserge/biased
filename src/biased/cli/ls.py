@@ -5,7 +5,7 @@ import argparse
 from biased.cli.common import Commands, root_option
 from biased.core.clock import age
 from biased.core.layout import root_dir
-from biased.read.live import Index
+from biased.store.reader import Index
 
 HEADER = ("ID", "KIND", "STATE", "AGE", "TAGS")
 

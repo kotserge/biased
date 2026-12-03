@@ -89,7 +89,7 @@ layers = [
     "biased.cli",
     "biased.tui | biased.adapters",
     "biased.sdk",
-    "biased.read | biased.store | biased.collect",
+    "biased.store | biased.collect",
     "biased.core",
 ]
 

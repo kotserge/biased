@@ -8,9 +8,15 @@ from pathlib import Path
 
 from biased.core.layout import RunLayout
 from biased.core.schema import FileRecord, Parent
-from biased.read.stored import StoredRun
+from biased.store.reader import RunReader
 
 CHECKPOINT = "checkpoint"
+
+
+def _read(directory: Path) -> RunReader:
+    reader = RunReader(directory)
+    reader.refresh()
+    return reader
 
 
 def resume_point(
@@ -45,7 +51,7 @@ def resume_point(
     directory = root / run_id
     if not RunLayout(directory).run.is_file():
         return None
-    return StoredRun(directory).find_file(kind, path)
+    return _read(directory).find_file(kind, path)
 
 
 def resolve_parents(
@@ -76,7 +82,7 @@ def resolve_parents(
     resolved = []
     for parent in parents:
         parent = Parent(parent) if isinstance(parent, str) else parent
-        record = StoredRun(root / parent.id).find_file(kind, parent.file)
+        record = _read(root / parent.id).find_file(kind, parent.file)
         if record is None:
             raise LookupError(f"parent {parent.id} has no {kind}")
         resolved.append(Parent(parent.id, record["path"]))

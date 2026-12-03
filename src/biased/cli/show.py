@@ -5,7 +5,8 @@ import argparse
 import yaml
 
 from biased.cli.common import Commands, root_option
-from biased.read.stored import children, describe, find
+from biased.sdk.query import describe, find
+from biased.store.reader import children
 
 
 def register(commands: Commands) -> None:

@@ -25,8 +25,8 @@ from lightning.pytorch.loggers import Logger as LightningLogger
 
 from biased.core.layout import layout, root_dir
 from biased.core.schema import Parent
-from biased.read.resume import CHECKPOINT, resolve_parents, resume_point
 from biased.sdk.run import Run
+from biased.store.resume import CHECKPOINT, resolve_parents, resume_point
 
 
 def _ranks() -> tuple[int, int]:

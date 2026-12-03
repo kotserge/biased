@@ -19,7 +19,8 @@ from textual.widgets import ContentSwitcher, Input, Static
 
 from biased.core.clock import age
 from biased.core.rules import State
-from biased.read.live import STEP, Index, Streams
+from biased.store.reader import Index, RunReader
+from biased.tui.series import STEP, axes
 from biased.tui.settings import tui
 from biased.tui.views import View, views
 from biased.tui.views.base import Context
@@ -101,7 +102,7 @@ class Explorer(App[None]):
         self.root = root
         self.views = views()
         self.index = Index(root)
-        self.streams: dict[str, Streams] = {}
+        self.streams: dict[str, RunReader] = {}
         self.highlighted: str | None = None
         self.selected: list[str] = []
         self.axis = STEP
@@ -379,9 +380,15 @@ class Explorer(App[None]):
 
     def action_cycle_axis(self) -> None:
         """Plot metrics against the next x-axis: step, time, then never-decreasing metrics."""
-        axes = list(dict.fromkeys(a for run_id in self._shown() for a in self._load(run_id).axes()))
-        axes = axes or [STEP]
-        self.axis = axes[(axes.index(self.axis) + 1) % len(axes)] if self.axis in axes else STEP
+        choices = list(
+            dict.fromkeys(
+                a for run_id in self._shown() for a in axes(self._load(run_id).metric_records())
+            )
+        )
+        choices = choices or [STEP]
+        self.axis = (
+            choices[(choices.index(self.axis) + 1) % len(choices)] if self.axis in choices else STEP
+        )
         self.redraw()
 
     async def action_resize(self, rows: int, cols: int) -> None:
@@ -440,9 +447,9 @@ class Explorer(App[None]):
             return list(self.selected)
         return [self.highlighted] if self.highlighted else []
 
-    def _load(self, run_id: str) -> Streams:
+    def _load(self, run_id: str) -> RunReader:
         if run_id not in self.streams:
-            self.streams[run_id] = Streams(self.root / run_id)
+            self.streams[run_id] = RunReader(self.root / run_id)
             self.streams[run_id].refresh()
         return self.streams[run_id]
 

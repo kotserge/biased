@@ -13,7 +13,7 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Input
 
-from biased.read.live import Index, Streams
+from biased.store.reader import Index, RunReader
 from biased.tui.widgets import ChartGrid
 
 
@@ -33,7 +33,7 @@ class Context:
         The runs overlaid in charts: the selection, else the highlighted run.
     axis : str
         The metric charts' x-axis.
-    load : Callable[[str], Streams]
+    load : Callable[[str], RunReader]
         A run's streams, read so far.
     colour : Callable[[str], str]
         A run's colour, a ``[tui]`` ``palette`` name.
@@ -44,7 +44,7 @@ class Context:
     highlighted: str | None
     shown: list[str]
     axis: str
-    load: Callable[[str], Streams]
+    load: Callable[[str], RunReader]
     colour: Callable[[str], str]
 
 
