@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
-from textual.geometry import Offset
+from textual.geometry import Offset, Region
 from textual.selection import Selection
 from textual.widgets import Input, Static
 from toyrun import WAIT, start_toy, wait_for_line
@@ -193,6 +193,15 @@ def test_long_overview_values_wrap_in_their_column() -> None:
 def test_long_overview_keys_keep_both_ends() -> None:
     assert shorten("optimizer.scheduler.warmup_steps", 40) == "optimizer.scheduler.warmup_steps"
     assert shorten("optimizer.optimizer.lr", 15) == "optimi...zer.lr"
+
+
+async def test_a_long_status_line_ends_in_an_ellipsis_apart_from_the_help(tmp_path: Path) -> None:
+    app = Explorer(tmp_path)
+    async with app.run_test(size=(40, 10)) as pilot:
+        await pilot.pause()
+        status = app.query_one("#status-left", Static)
+        line = status.render_lines(Region(0, 0, status.outer_size.width, 1))[0].text
+        assert line.endswith("\u2026  ")
 
 
 def test_charts_draw_runs_in_their_terminal_colour_numbers() -> None:

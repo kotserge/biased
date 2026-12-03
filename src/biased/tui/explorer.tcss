@@ -9,5 +9,5 @@ RunsTable { height: 1fr; }
 * { scrollbar-visibility: hidden; }
 ContentSwitcher, View { height: 1fr; }
 #status { dock: bottom; height: 1; background: $panel; }
-#status-left { width: 1fr; padding-left: 2; }
+#status-left { width: 1fr; padding: 0 2; text-wrap: nowrap; text-overflow: ellipsis; }
 #status-right { width: auto; padding-right: 2; }
