@@ -5,7 +5,7 @@ format rather than validate it.
 """
 
 from dataclasses import dataclass
-from typing import NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 type Value = float | int | None
 
@@ -54,34 +54,14 @@ class Status(TypedDict):
     heartbeat_interval: float
 
 
-class Git(TypedDict):
-    """The work tree a segment ran from; ``branch`` is empty when detached."""
-
-    sha: str
-    branch: str
-
-
-class Process(TypedDict):
-    """The process of a segment."""
-
-    argv: list[str]
-    host: str
-    pid: int
-    cwd: str
-    python: str
-    job_id: str
-    devices: dict[str, str]
-
-
 class Segment(TypedDict):
     """``segments/<n>/segment.json``: one process lifetime of the run."""
 
     segment: int
     resumed_from: int | None
     started: str
-    process: Process
-    git: Git | None
-    packages: dict[str, str]
+    # Provider name to its values, or to {"error": "<type>: <message>"}; see biased.collect.api
+    provenance: dict[str, dict[str, Any]]
 
 
 class MetricRecord(TypedDict):

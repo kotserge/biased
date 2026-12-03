@@ -1,15 +1,23 @@
-"""The ``biased`` command; each subcommand is a module listed in :data:`COMMANDS`.
+"""The ``biased`` command; each subcommand is a ``register`` function of :data:`COMMANDS`.
 
-A command module exposes ``register(commands)``, which adds its parser to ``commands`` and sets
-its ``handler``, a function of the parsed arguments.
+``register(commands)`` adds its parser to ``commands`` and sets its ``handler``, a function of the
+parsed arguments. Installed packages add commands under the entry point group
+``biased.commands`` (see :mod:`biased.core.plugins`).
 """
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from biased.cli import ls, new_id, show, tui
+from biased.core import plugins
 
-COMMANDS = (new_id, ls, show, tui)
+COMMANDS: dict[str, Callable[[Any], None]] = {
+    "id": new_id.register,
+    "ls": ls.register,
+    "show": show.register,
+    "tui": tui.register,
+}
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -24,7 +32,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         prog="biased", description="A local, file-based run logger with a terminal explorer."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in COMMANDS:
-        command.register(commands)
+    for register in plugins.available("commands", COMMANDS).values():
+        register(commands)
     args = parser.parse_args(argv)
     args.handler(args)

@@ -54,6 +54,7 @@ class TuiSettings:
     max_points: int
     max_grid: int
     separator: str
+    views: tuple[str, ...]
     keymap: dict[str, str]
     runs: RunList
     state_styles: dict[str, str]

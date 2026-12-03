@@ -11,7 +11,6 @@ class WriterSettings:
 
     flush_interval: float
     heartbeat_interval: float
-    system_interval: float
 
 
 def writer() -> WriterSettings:

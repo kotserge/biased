@@ -1,6 +1,6 @@
 # The default settings of biased.
 # Override any key in $BIASED_SETTINGS, else $XDG_CONFIG_HOME/biased/settings.toml (~/.config when unset).
-# The override may only set keys present here; an empty table here takes any keys.
+# The override may only set keys present here, except in tables of names (such as [tui.grids]).
 # Writers and readers of the same runs must agree on [layout].
 
 [layout]
@@ -23,8 +23,6 @@ logs_dir = "logs"
 segments_dir = "segments"
 segment = "segment.json"
 config = "config.yaml"
-source_patch = "source.patch"
-lock_dir = "lock"
 # Readers parse {host} and {rank} back out of the file names
 log_name = "{host}.rank{rank}.log"
 system_name = "{host}.jsonl"
@@ -36,19 +34,30 @@ log_marker = "--- biased start {started} pid {pid} ---"
 flush_interval = 2.0
 # Seconds between heartbeats; written into status.json for readers
 heartbeat_interval = 5.0
-# Seconds between system samples
-system_interval = 10.0
 
 [state]
 # A running run is dead after this many heartbeat intervals without one
 heartbeat_misses = 6
 
-[provenance]
+[collect]
+# Provenance providers recorded per segment, by name; see biased.collect.api
+provenance = ["process", "git", "packages", "lock_files"]
+# System probes sampled per host, by name
+probes = ["cpu", "memory", "nvidia"]
+# Console capture: "descriptors" (file descriptors 1 and 2, subprocesses included),
+# "python" (sys.stdout and sys.stderr only) or "none"
+console = "descriptors"
+# Seconds between system samples
+system_interval = 10.0
+
+[collect.process]
 # Environment variables holding the scheduler's job id, first match wins
 job_id_variables = ["SLURM_JOB_ID", "PBS_JOBID", "LSB_JOBID", "JOB_ID"]
 device_variables = ["CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "SLURM_JOB_GPUS"]
+
+[collect.lock_files]
 # Copied into each segment from the working directory up to the git root
-lock_files = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "conda-lock.yml"]
+names = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "conda-lock.yml"]
 
 [tui]
 # Seconds between reads of the files the explorer shows
@@ -70,6 +79,8 @@ max_points = 2000
 max_grid = 6
 # Between the parts of the status bar
 separator = " • "
+# The views cycled by tab, by key: built in or installed (entry point group biased.views)
+views = ["overview", "metrics", "system", "logs"]
 
 # Binding id to keys, comma-separated, e.g. down = "j,down"; the ids are those of the Bindings
 [tui.keymap]

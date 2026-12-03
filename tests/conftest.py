@@ -7,11 +7,13 @@ import pytest
 
 from biased.core import settings
 
-# Short writer intervals keep the subprocess tests fast; heartbeats go stale after 1.2 s
+# Short intervals keep the subprocess tests fast; heartbeats go stale after 1.2 s
 TEST_SETTINGS = """
 [writer]
 flush_interval = 0.1
 heartbeat_interval = 0.2
+
+[collect]
 system_interval = 0.5
 """
 

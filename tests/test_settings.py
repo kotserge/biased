@@ -7,6 +7,7 @@ import pytest
 
 import biased
 from biased.core import settings
+from biased.core.layout import layout
 
 
 @dataclass(frozen=True)
@@ -24,16 +25,23 @@ class Outer:
     inner: Inner
 
 
-def test_shadow_replaces_values_and_rejects_unknown_keys() -> None:
-    defaults = {"a": {"x": 1, "y": 2}, "free": {}}
-    assert settings.shadow(defaults, {"a": {"y": 3}, "free": {"k": "v"}}) == {
-        "a": {"x": 1, "y": 3},
-        "free": {"k": "v"},
+def test_shadow_replaces_values_and_rejects_unknown_sections() -> None:
+    defaults = {"a": {"x": 1, "y": 2, "map": {"k": 1}}}
+    assert settings.shadow(defaults, {"a": {"y": 3, "map": {"new": 2}}}) == {
+        "a": {"x": 1, "y": 3, "map": {"k": 1, "new": 2}},
     }
-    with pytest.raises(KeyError, match=r"unknown setting: a\.z"):
-        settings.shadow(defaults, {"a": {"z": 0}})
+    with pytest.raises(KeyError, match="unknown setting: b"):
+        settings.shadow(defaults, {"b": {}})
     with pytest.raises(TypeError, match="setting a"):
         settings.shadow(defaults, {"a": 1})
+
+
+def test_unknown_keys_fail_when_the_section_is_built(test_settings: Path) -> None:
+    with test_settings.open("a") as file:
+        file.write('[layout]\nmetrix = "m.jsonl"\n')
+    settings.reload()
+    with pytest.raises(KeyError, match="unknown settings in layout"):
+        layout()
 
 
 def test_build_converts_and_checks_types() -> None:

@@ -16,9 +16,10 @@ from typing import Any, Self
 
 import yaml
 
-from biased.collect import provenance
-from biased.collect.console import Capture
-from biased.collect.system import Sampler
+from biased.collect import console as consoles
+from biased.collect import provenance, system
+from biased.collect.api import Console, Probe, ProvenanceProvider
+from biased.collect.settings import collect
 from biased.core.clock import now_iso
 from biased.core.ids import host_name, new_id
 from biased.core.io import (
@@ -87,6 +88,13 @@ class Run:
         This process's global rank; ``None`` reads ``RANK``.
     local_rank : int | None
         This process's rank on its host; ``None`` reads ``LOCAL_RANK``.
+    provenance : Mapping[str, ProvenanceProvider] | None
+        Name to provider, recorded per segment; ``None`` takes ``[collect]`` ``provenance``.
+    probes : Mapping[str, Probe] | None
+        Name to system probe, not opened yet; ``None`` takes ``[collect]`` ``probes``.
+    console : Console | None
+        The capture of this rank's console, not started yet; ``None`` takes ``[collect]``
+        ``console``.
 
     Raises
     ------
@@ -107,6 +115,9 @@ class Run:
         resumed_from: int = 0,
         rank: int | None = None,
         local_rank: int | None = None,
+        provenance: Mapping[str, ProvenanceProvider] | None = None,
+        probes: Mapping[str, Probe] | None = None,
+        console: Console | None = None,
     ) -> None:
         self.rank = _env_rank("RANK") if rank is None else rank
         self.local_rank = _env_rank("LOCAL_RANK") if local_rank is None else local_rank
@@ -125,6 +136,9 @@ class Run:
         self._config = dict(config or {})
         self._directions = {name: str(Direction(d)) for name, d in (directions or {}).items()}
         self._resumed_from = resumed_from
+        self._provenance = provenance
+        self._probes = probes
+        self._console = console
 
         self._buffer: list[MetricRecord] = []
         self._summary: Summary = {}
@@ -159,7 +173,9 @@ class Run:
                 self._export_id(stack)
                 stack.enter_context(self._writing())
             if self.local_rank == 0:
-                sampler = Sampler(self.layout.system_stream(self.host))
+                probes = system.probes() if self._probes is None else self._probes
+                interval = collect().system_interval
+                sampler = system.Sampler(self.layout.system_stream(self.host), probes, interval)
                 sampler.start()
                 stack.callback(sampler.stop)
             self._stack = stack.pop_all()
@@ -216,8 +232,10 @@ class Run:
         BaseException
             Whatever the ``with`` block raised, once the log is closed.
         """
-        capture = Capture(self.layout.log(self.host, self.rank))
-        capture.start(layout().marker(now_iso(), os.getpid()))
+        capture = consoles.console() if self._console is None else self._console
+        capture.start(
+            self.layout.log(self.host, self.rank), layout().marker(now_iso(), os.getpid())
+        )
         error: BaseException | None = None
         try:
             yield
@@ -225,11 +243,8 @@ class Run:
             error = exc
             raise
         finally:
-            capture.stop()
             _, _, text = self._outcome(error)
-            if text is not None:
-                capture.append(text)
-            capture.close()
+            capture.stop(text)
 
     @contextmanager
     def _writing(self) -> Generator[None]:
@@ -336,7 +351,7 @@ class Run:
         )
 
     def _write_segment(self, resumed_from: int | None, started: str) -> None:
-        """Write ``segments/<n>/``: segment.json, config.yaml, source.patch and lock/.
+        """Write ``segments/<n>/``: segment.json, config.yaml and each provider's files.
 
         Parameters
         ----------
@@ -345,20 +360,15 @@ class Run:
         started : str
             The segment start, ISO 8601 UTC.
         """
-        directory = self.layout.segment_dir(self.segment)
-        directory.mkdir(parents=True, exist_ok=True)
-        cwd = Path.cwd()
-        git_root = provenance.git_root(cwd)
+        self.layout.segment_dir(self.segment).mkdir(parents=True, exist_ok=True)
+        sources = provenance.providers() if self._provenance is None else self._provenance
+        records = provenance.gather(sources, Path.cwd())
 
-        # Provenance of the work tree and environment
-        git = provenance.git_state(git_root) if git_root else None
-        if git_root is not None:
-            write_text(self.layout.source_patch(self.segment), provenance.source_patch(git_root))
-        locks = provenance.lock_files(cwd, git_root)
-        if locks:
-            self.layout.lock_dir(self.segment).mkdir(exist_ok=True)
-        for path in locks:
-            shutil.copy2(path, self.layout.lock_dir(self.segment) / path.name)
+        for name, record in records.items():
+            for relative, content in record.files.items():
+                path = self.layout.provenance_dir(self.segment, name) / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
 
         write_text(self.layout.config(self.segment), yaml.safe_dump(self._config, sort_keys=False))
         write_json(
@@ -367,9 +377,7 @@ class Run:
                 "segment": self.segment,
                 "resumed_from": resumed_from,
                 "started": started,
-                "process": provenance.process(),
-                "git": git,
-                "packages": provenance.packages(),
+                "provenance": {name: dict(record.values) for name, record in records.items()},
             },
         )
 

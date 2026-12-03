@@ -14,9 +14,10 @@ from biased.core.layout import RunLayout, layout, root_dir
 from biased.core.rules import State, names_parent, resume_steps, run_state, visible
 from biased.core.schema import FileRecord, MetricRecord, RunMeta, Segment, Status, Summary
 
-# The fields of status.json and of the latest segment's process that describe() shows
+# The fields of status.json that describe() shows
 STATUS_KEYS = ("segment", "host", "reason", "ended")
-PROCESS_KEYS = ("argv", "host", "job_id", "devices", "python")
+# A provider's values with more entries (such as every installed package) show as a count
+PROVENANCE_ENTRIES_SHOWN = 20
 
 
 def run_dirs(root: str | os.PathLike[str] | None = None) -> Iterator[Path]:
@@ -359,9 +360,7 @@ def describe(run: StoredRun, children: list[str]) -> dict[str, Any]:
         Plain values in display order; ``traceback`` is ``None`` unless the run failed.
     """
     segment = run.segments[-1] if run.segments else None
-    process = segment["process"] if segment else None
     status = run.status
-    lock_dir = run.layout.lock_dir(len(run.segments) - 1)
     return {
         "id": run.id,
         "kind": run.meta["kind"],
@@ -373,9 +372,8 @@ def describe(run: StoredRun, children: list[str]) -> dict[str, Any]:
         "segments": len(run.segments),
         "status": {key: status.get(key) if status else None for key in STATUS_KEYS},
         "provenance": {
-            "git": segment["git"] if segment else None,
-            **{key: process.get(key) if process else None for key in PROCESS_KEYS},
-            "lock_files": sorted(p.name for p in lock_dir.glob("*")),
+            name: values if len(values) <= PROVENANCE_ENTRIES_SHOWN else f"{len(values)} entries"
+            for name, values in (segment["provenance"] if segment else {}).items()
         },
         "summary": run.summary(),
         "files": [f"{r['kind']} step {r['step']}: {r['path']}" for r in run.files()],

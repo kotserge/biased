@@ -47,7 +47,8 @@ def shadow(
 ) -> dict[str, Any]:
     """``defaults`` with the values of ``override``, merged table by table.
 
-    A table empty in ``defaults`` is a free-form map and takes any keys.
+    Only top-level sections must exist in ``defaults``; keys within them are checked when a
+    section is built (:func:`build`), so tables read as maps take new keys.
 
     Parameters
     ----------
@@ -66,7 +67,7 @@ def shadow(
     Raises
     ------
     KeyError
-        When ``override`` sets a key that a non-empty table of ``defaults`` lacks.
+        When ``override`` sets a top-level section that ``defaults`` lacks.
     TypeError
         When ``override`` replaces a table with a value or a value with a table.
     """
@@ -74,7 +75,7 @@ def shadow(
     for key, value in override.items():
         name = f"{where}{key}"
         if key not in defaults:
-            if defaults:
+            if not where:
                 raise KeyError(f"unknown setting: {name}")
             merged[key] = value
             continue

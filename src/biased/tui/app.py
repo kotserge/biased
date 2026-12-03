@@ -1,6 +1,6 @@
 """The Textual app: the run list on the left, one view of the main pane on the right.
 
-``tab`` cycles the views of :data:`~biased.tui.views.VIEWS`; ``?`` lists every key. Polls the
+``tab`` cycles the views of ``[tui]`` ``views``; ``?`` lists every key. Polls the
 files it shows every ``[tui]`` ``poll_interval`` seconds and writes nothing.
 """
 
@@ -21,7 +21,7 @@ from biased.core.clock import age
 from biased.core.rules import State
 from biased.read.live import STEP, Index, Streams
 from biased.tui.settings import tui
-from biased.tui.views import VIEWS, View
+from biased.tui.views import View, views
 from biased.tui.views.base import Context
 from biased.tui.widgets import (
     ChartGrid,
@@ -55,7 +55,7 @@ def terminal_theme(environ: Mapping[str, str]) -> str:
     return "ansi-light" if background in tui().light_backgrounds else "ansi-dark"
 
 
-VIEW_KEYS = "Next/previous view: " + ", ".join(view.title for view in VIEWS)
+VIEW_KEYS = "Next/previous view"
 THEME_KEYS = "Next theme: terminal dark/light, then Textual dark/light"
 
 
@@ -99,6 +99,7 @@ class Explorer(App[None]):
         # Set before the first style pass; a later change restyles every widget
         self.theme = terminal_theme(os.environ)
         self.root = root
+        self.views = views()
         self.index = Index(root)
         self.streams: dict[str, Streams] = {}
         self.highlighted: str | None = None
@@ -133,8 +134,8 @@ class Explorer(App[None]):
                 yield table
             with Vertical(id="main"):
                 yield Static(id="main-header", classes="header")
-                with ContentSwitcher(initial=VIEWS[0].key):
-                    for view in VIEWS:
+                with ContentSwitcher(initial=self.views[0].key):
+                    for view in self.views:
                         yield view()
         with Horizontal(id="status"):
             yield Static(id="status-left")
@@ -319,7 +320,7 @@ class Explorer(App[None]):
             Views to move: 1 next, -1 previous; wraps around.
         """
         in_main = not self._in_runs()
-        names = [view.key for view in VIEWS]
+        names = [view.key for view in self.views]
         switcher = self.query_one(ContentSwitcher)
         current = names.index(switcher.current) if switcher.current in names else 0
         switcher.current = names[(current + delta) % len(names)]
@@ -478,7 +479,7 @@ class Explorer(App[None]):
     def _update_header(self) -> None:
         current = self.query_one(ContentSwitcher).current
         header = Text()
-        for view in VIEWS:
+        for view in self.views:
             header.append(view.title, style="bold" if view.key == current else "dim")
             header.append("  ")
         for part in (self.view.info, self.view.position()):

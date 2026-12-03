@@ -29,8 +29,6 @@ class Layout:
     segments_dir: str
     segment: str
     config: str
-    source_patch: str
-    lock_dir: str
     log_name: str
     system_name: str
     log_marker: str
@@ -219,35 +217,22 @@ class RunLayout:
         """
         return self.segment_dir(segment) / self.names.config
 
-    def source_patch(self, segment: int) -> Path:
-        """``source.patch`` of ``segment``.
+    def provenance_dir(self, segment: int, provider: str) -> Path:
+        """The files the provenance provider ``provider`` recorded for ``segment``.
 
         Parameters
         ----------
         segment : int
             The segment number, from 0.
+        provider : str
+            The provider's name.
 
         Returns
         -------
         Path
-            In :meth:`segment_dir`; written only inside a git work tree.
+            In :meth:`segment_dir`; created only when the provider recorded files.
         """
-        return self.segment_dir(segment) / self.names.source_patch
-
-    def lock_dir(self, segment: int) -> Path:
-        """The lock-file copies of ``segment``.
-
-        Parameters
-        ----------
-        segment : int
-            The segment number, from 0.
-
-        Returns
-        -------
-        Path
-            In :meth:`segment_dir`; created only when lock files were found.
-        """
-        return self.segment_dir(segment) / self.names.lock_dir
+        return self.segment_dir(segment) / provider
 
     def stored(self, kind: str, segment: int, step: int, name: str) -> Path:
         """The path, relative to :attr:`dir`, of a file stored under ``kind`` at ``step``.
