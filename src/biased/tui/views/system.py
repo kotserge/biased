@@ -53,4 +53,4 @@ class SystemView(ChartView):
         points = [(s["time"], s["values"].get(quantity)) for s in samples]
         xs = [(t - origin) / 60 for t, v in points if v is not None]
         ys = [v for _, v in points if v is not None]
-        chart.line(xs, ys, context.colour(context.highlighted), context.scale)
+        chart.line(xs, ys, context.colour(context.highlighted), context.scale, context.smoothing)

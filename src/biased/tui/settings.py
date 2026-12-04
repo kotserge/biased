@@ -52,6 +52,7 @@ class TuiSettings:
     light_backgrounds: tuple[str, ...]
     palette: tuple[str, ...]
     max_points: int
+    smoothing: tuple[float, ...]
     max_grid: int
     separator: str
     views: tuple[str, ...]

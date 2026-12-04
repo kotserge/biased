@@ -5,7 +5,7 @@ files it shows every ``[tui]`` ``poll_interval`` seconds and writes nothing.
 """
 
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import ClassVar
 
@@ -58,8 +58,34 @@ def terminal_theme(environ: Mapping[str, str]) -> str:
     return "ansi-light" if background in tui().light_backgrounds else "ansi-dark"
 
 
+def cycled[T](choices: Sequence[T], current: T, delta: int) -> T:
+    """The choice ``delta`` places after ``current``, wrapping around.
+
+    Parameters
+    ----------
+    choices : Sequence[T]
+        At least one choice.
+    current : T
+        The current choice; one not in ``choices`` gives the first.
+    delta : int
+        Places to move; negative moves back.
+
+    Returns
+    -------
+    T
+        One of ``choices``.
+    """
+    if current not in choices:
+        return choices[0]
+    return choices[(list(choices).index(current) + delta) % len(choices)]
+
+
 VIEW_KEYS = "Next/previous view"
 THEME_KEYS = "Next theme: terminal dark/light, then Textual dark/light"
+# ctrl+shift+x reaches the app only in terminals with the kitty keyboard protocol
+AXIS_KEYS = "Next/previous x-axis: step, time, then any rising metric"
+SMOOTHING_KEYS = "More/less smoothing of the chart lines; wraps around"
+SCALE_KEYS = "Linear or log y-axis; log drops values <= 0"
 
 
 class Explorer(App[None]):
@@ -91,8 +117,12 @@ class Explorer(App[None]):
             "space", "toggle_select", "Select the run to overlay it in the charts", id="select"
         ),
         Binding("u", "clear_selection", "Deselect all runs", id="clear-selection"),
-        Binding("x", "cycle_axis", "Next x-axis: step, time, then any rising metric", id="axis"),
-        Binding("y", "toggle_scale", "Linear or log y-axis; log drops values <= 0", id="scale"),
+        Binding("ctrl+x", "cycle_axis(1)", AXIS_KEYS, id="next-axis"),
+        Binding("ctrl+shift+x", "cycle_axis(-1)", AXIS_KEYS, id="previous-axis"),
+        Binding("x", "cycle_smoothing(1)", SMOOTHING_KEYS, id="more-smoothing"),
+        Binding("X", "cycle_smoothing(-1)", SMOOTHING_KEYS, id="less-smoothing"),
+        Binding("y", "cycle_scale(1)", SCALE_KEYS, id="next-scale"),
+        Binding("Y", "cycle_scale(-1)", SCALE_KEYS, id="previous-scale"),
         Binding("left_square_bracket", "toggle_runs", "Show or hide the run list", id="runs"),
         Binding("t", "cycle_theme", THEME_KEYS, id="theme"),
         Binding("c", "resize(0, 1)", "More/fewer chart columns", id="more-columns"),
@@ -116,6 +146,7 @@ class Explorer(App[None]):
         self.selected: dict[str, str] = {}
         self.axis = STEP
         self.scale = Scale.LINEAR
+        self.smoothing = self.settings.smoothing[0]
         self.runs_hidden = False
         self._polls = 0
 
@@ -408,22 +439,43 @@ class Explorer(App[None]):
         self._fill_table()
         self.redraw()
 
-    def action_cycle_axis(self) -> None:
-        """Plot metrics against the next x-axis: step, time, then never-decreasing metrics."""
+    def action_cycle_axis(self, delta: int) -> None:
+        """Plot metrics against the next or previous x-axis.
+
+        Parameters
+        ----------
+        delta : int
+            Axes to move: 1 next, -1 previous; the axes are step, time, then never-decreasing
+            metrics.
+        """
         choices = list(
             dict.fromkeys(
                 a for run_id in self._shown() for a in axes(self._load(run_id).metric_records())
             )
         )
-        choices = choices or [STEP]
-        self.axis = (
-            choices[(choices.index(self.axis) + 1) % len(choices)] if self.axis in choices else STEP
-        )
+        self.axis = cycled(choices or [STEP], self.axis, delta)
         self.redraw()
 
-    def action_toggle_scale(self) -> None:
-        """Switch every chart between a linear and a log y-axis."""
-        self.scale = Scale.LOG if self.scale is Scale.LINEAR else Scale.LINEAR
+    def action_cycle_smoothing(self, delta: int) -> None:
+        """Smooth every chart line by the next or previous ``[tui]`` ``smoothing``.
+
+        Parameters
+        ----------
+        delta : int
+            Weights to move: 1 next, -1 previous.
+        """
+        self.smoothing = cycled(self.settings.smoothing, self.smoothing, delta)
+        self.redraw()
+
+    def action_cycle_scale(self, delta: int) -> None:
+        """Switch every chart to the next or previous y-axis scale.
+
+        Parameters
+        ----------
+        delta : int
+            Scales to move: 1 next, -1 previous.
+        """
+        self.scale = cycled(list(Scale), self.scale, delta)
         self.redraw()
 
     async def action_resize(self, rows: int, cols: int) -> None:
@@ -512,6 +564,7 @@ class Explorer(App[None]):
             shown=self._shown(),
             axis=self.axis,
             scale=self.scale,
+            smoothing=self.smoothing,
             load=self._load,
             colour=self._colour,
         )
@@ -542,6 +595,7 @@ class Explorer(App[None]):
             parts.append(Text(f"[x: {self.axis}]"))
         if self.view.grid is not None:
             parts.append(Text(f"[y: {self.scale}]"))
+            parts.append(Text(f"[smoothing: {self.smoothing:g}]"))
         entry = self.index.entries.get(self.highlighted or "")
         if entry is not None:
             state = entry.state()

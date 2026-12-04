@@ -20,6 +20,7 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Label, Log, Static
 from textual_plotext import PlotextPlot
 
+from biased.tui.series import smoothed
 from biased.tui.settings import tui
 
 # The help lists the bindings of classes in modules under this prefix
@@ -337,11 +338,13 @@ class Chart(Vertical):
         """
         self.query_one(Label).update(Text(title))
 
-    def line(self, xs: list[float], ys: list[float], colour: str, scale: Scale) -> None:
-        """Plot a series, thinned by :func:`thin`, on the y-axis ``scale``.
+    def line(
+        self, xs: list[float], ys: list[float], colour: str, scale: Scale, smoothing: float
+    ) -> None:
+        """Plot a series, smoothed by :func:`smoothed`, then thinned by :func:`thin`.
 
-        On :attr:`Scale.LOG` only the points with ``y > 0`` are plotted, and a series without
-        any plots nothing.
+        On :attr:`Scale.LOG` only the points with a smoothed ``y > 0`` are plotted, and a
+        series without any plots nothing.
 
         Parameters
         ----------
@@ -353,7 +356,10 @@ class Chart(Vertical):
             A ``[tui]`` ``palette`` name.
         scale : Scale
             The y-axis scale of the whole chart.
+        smoothing : float
+            The weight of the past in the moving average, in ``[0, 1)``.
         """
+        ys = smoothed(ys, smoothing)
         if scale is Scale.LOG:
             points = [(x, y) for x, y in zip(xs, ys, strict=True) if y > 0]
             xs, ys = [x for x, _ in points], [y for _, y in points]

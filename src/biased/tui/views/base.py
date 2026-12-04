@@ -35,6 +35,8 @@ class Context:
         The metric charts' x-axis.
     scale : Scale
         Every chart's y-axis scale.
+    smoothing : float
+        Every chart line's moving average weight, one of ``[tui]`` ``smoothing``.
     load : Callable[[str], RunReader]
         A run's streams, read so far.
     colour : Callable[[str], str]
@@ -47,6 +49,7 @@ class Context:
     shown: list[str]
     axis: str
     scale: Scale
+    smoothing: float
     load: Callable[[str], RunReader]
     colour: Callable[[str], str]
 

@@ -85,6 +85,9 @@ palette = [
 ]
 # Points per line; longer series are thinned evenly before plotting
 max_points = 2000
+# Cycled by `x`: the weight of the past in each chart line's moving average, each in [0, 1);
+# the first is the start
+smoothing = [0.0, 0.6, 0.9, 0.99]
 # Chart grid rows and columns stay within 1..max_grid
 max_grid = 6
 # Between the parts of the status bar

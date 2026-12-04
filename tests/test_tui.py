@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 import subprocess
 import sys
 import time
@@ -23,6 +24,7 @@ from biased.core.schema import RunMeta, Status
 from biased.store.reader import Index
 from biased.tui.app import Explorer, terminal_theme
 from biased.tui.logtext import as_terminal_shows
+from biased.tui.series import smoothed
 from biased.tui.settings import tui
 from biased.tui.views.metrics import MetricsView
 from biased.tui.views.overview import OverviewText, OverviewView, section, shorten
@@ -101,8 +103,11 @@ async def test_views_and_vim_keys(
         colours = list(zip(two_runs[::-1], tui().palette[:2], strict=True))
         assert list(app.selected.items()) == colours
         assert app.highlighted == two_runs[0]
-        await pilot.press("x", "x")
+        await pilot.press("ctrl+x", "ctrl+x")
         assert app.axis == "epoch"
+        await pilot.press("ctrl+shift+x")
+        assert app.axis == "time"
+        await pilot.press("ctrl+x")
 
         # Two metrics take two rows of one chart, until the grid is resized
         grid = app.query_one("#metrics ChartGrid", ChartGrid)
@@ -199,8 +204,32 @@ async def test_y_switches_the_charts_to_a_log_scale_without_values_up_to_zero(
         for chart in shown:
             chart.plot.render()
 
-        await pilot.press("y")
+        await pilot.press("Y")
         assert app.scale is Scale.LINEAR
+
+
+async def test_x_cycles_the_smoothing_of_every_chart_line(
+    tmp_path: Path, two_runs: list[str]
+) -> None:
+    app = Explorer(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("tab")
+        assert "[smoothing: 0]" in _text(app, "#status-left")
+        await pilot.press("x", "x")
+        assert app.smoothing == tui().smoothing[2]
+        assert f"[smoothing: {tui().smoothing[2]:g}]" in _text(app, "#status-left")
+        # Back from the first wraps around to the last
+        await pilot.press("X", "X", "X")
+        assert app.smoothing == tui().smoothing[-1]
+
+
+def test_smoothing_averages_the_past_without_bias_towards_zero() -> None:
+    assert smoothed([1.0, 2.0, 3.0], 0.0) == [1.0, 2.0, 3.0]
+    assert smoothed([4.0, 4.0], 0.9) == pytest.approx([4.0, 4.0])
+    assert smoothed([0.0, 1.0], 0.5) == pytest.approx([0.0, 2 / 3])
+    # A non-finite value stays, and the average goes on past it
+    out = smoothed([1.0, math.nan, 1.0], 0.5)
+    assert math.isnan(out[1]) and out[2] == pytest.approx(1.0)
 
 
 def test_overview_sections_count_their_items_and_blank_none() -> None:

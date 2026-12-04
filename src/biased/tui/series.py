@@ -1,5 +1,6 @@
-"""Chart series of metric records: names, x-axes, and values against an axis."""
+"""Chart series of metric records: names, x-axes, values against an axis, and smoothing."""
 
+import math
 from collections.abc import Sequence
 
 from biased.core.schema import MetricRecord
@@ -87,3 +88,35 @@ def series(
         xs.append(position)
         ys.append(y)
     return xs, ys
+
+
+def smoothed(ys: Sequence[float], weight: float) -> list[float]:
+    """A debiased exponential moving average of ``ys``, as TensorBoard smooths.
+
+    Parameters
+    ----------
+    ys : Sequence[float]
+        The values, in order along the x-axis.
+    weight : float
+        The weight of the past, in ``[0, 1)``; ``0`` returns the values unchanged.
+
+    Returns
+    -------
+    list[float]
+        As many values; a non-finite value is kept as is and left out of the average.
+
+    References
+    ----------
+    The smoothing slider of TensorBoard's scalars dashboard.
+    """
+    average, count = 0.0, 0
+    out: list[float] = []
+    for y in ys:
+        if not math.isfinite(y):
+            out.append(y)
+            continue
+        average = weight * average + (1 - weight) * y
+        count += 1
+        # The average starts at 0; dividing by the weight it has gathered removes that bias
+        out.append(average / (1 - weight**count))
+    return out

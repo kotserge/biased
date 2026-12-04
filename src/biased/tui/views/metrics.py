@@ -49,4 +49,4 @@ class MetricsView(ChartView):
             created = parse_iso(context.index.entries[run_id].meta["created"])
             records = context.load(run_id).metric_records()
             xs, ys = series(records, name, context.axis, created)
-            chart.line(xs, ys, context.colour(run_id), context.scale)
+            chart.line(xs, ys, context.colour(run_id), context.scale, context.smoothing)
