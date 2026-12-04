@@ -319,6 +319,33 @@ async def test_a_thousand_runs_open_within_two_seconds(tmp_path: Path) -> None:
     assert elapsed < 2.0, elapsed
 
 
+async def test_rebuilding_the_run_list_never_shows_another_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_runs(tmp_path, 2)
+    app = Explorer(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        app.query_one(RunsTable).move_cursor(row=1)
+        await pilot.pause()
+        second = app.highlighted
+
+        # A heartbeat rebuilds the list; a redraw of the top run would reset the chart page
+        drawn: list[str | None] = []
+        redraw = app.redraw
+        monkeypatch.setattr(app, "redraw", lambda: (drawn.append(app.highlighted), redraw()))
+        app._fill_table()
+        await pilot.pause()
+        assert drawn == []
+        assert app.highlighted == second
+
+        # Filtering the highlighted run out highlights the run that is left
+        first = next(run_id for run_id in app.index.entries if run_id != second)
+        app.query_one("#runs-filter", Input).value = first
+        await pilot.pause()
+        assert app.highlighted == first
+
+
 def test_index_reads_only_unfinished_statuses(tmp_path: Path) -> None:
     _fake_runs(tmp_path, 3)
     index = Index(tmp_path)

@@ -205,8 +205,12 @@ class Explorer(App[None]):
     # __ Run list _______
 
     def _fill_table(self) -> None:
+        """Rebuild the run list, keeping the highlighted run under the cursor if it is listed.
+
+        The rebuild moves the cursor through row 0; only a run other than the highlighted one
+        ending up under the cursor posts a ``RowHighlighted``.
+        """
         table = self.query_one(RunsTable)
-        table.clear()
         text = self.query_one("#runs-filter", Input).value
         match = matcher(text)
         entries = [
@@ -214,11 +218,17 @@ class Explorer(App[None]):
             for e in self.index.entries.values()
             if any(match(field) for field in (e.id, e.meta["kind"], *e.meta["tags"]))
         ]
-        for entry in reversed(entries):
-            table.add_row(*self._cells(entry.id, on_cursor=False), key=entry.id)
-        if self.highlighted is not None and self.highlighted in table.rows:
-            table.move_cursor(row=table.get_row_index(self.highlighted))
+        with table.prevent(RunsTable.RowHighlighted):
+            table.clear()
+            for entry in reversed(entries):
+                table.add_row(*self._cells(entry.id, on_cursor=False), key=entry.id)
+            if self.highlighted is not None and self.highlighted in table.rows:
+                table.move_cursor(row=table.get_row_index(self.highlighted))
         table.restyle(table.cursor_row)
+        if table.row_count:
+            row_key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key
+            if row_key.value != self.highlighted:
+                table.post_message(RunsTable.RowHighlighted(table, table.cursor_row, row_key))
 
         header = Text("Runs", style="bold")
         filtered = f" filtered from {len(self.index.entries)} total" if text else ""
