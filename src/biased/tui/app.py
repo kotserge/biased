@@ -30,6 +30,7 @@ from biased.tui.widgets import (
     HelpScreen,
     LogView,
     RunsTable,
+    Scale,
     ScrollPane,
     free_colour,
     help_rows,
@@ -91,6 +92,7 @@ class Explorer(App[None]):
         ),
         Binding("u", "clear_selection", "Deselect all runs", id="clear-selection"),
         Binding("x", "cycle_axis", "Next x-axis: step, time, then any rising metric", id="axis"),
+        Binding("y", "toggle_scale", "Linear or log y-axis; log drops values <= 0", id="scale"),
         Binding("left_square_bracket", "toggle_runs", "Show or hide the run list", id="runs"),
         Binding("t", "cycle_theme", THEME_KEYS, id="theme"),
         Binding("c", "resize(0, 1)", "More/fewer chart columns", id="more-columns"),
@@ -113,6 +115,7 @@ class Explorer(App[None]):
         # The selected runs, in the order selected, to the colour each keeps while selected
         self.selected: dict[str, str] = {}
         self.axis = STEP
+        self.scale = Scale.LINEAR
         self.runs_hidden = False
         self._polls = 0
 
@@ -418,6 +421,11 @@ class Explorer(App[None]):
         )
         self.redraw()
 
+    def action_toggle_scale(self) -> None:
+        """Switch every chart between a linear and a log y-axis."""
+        self.scale = Scale.LOG if self.scale is Scale.LINEAR else Scale.LINEAR
+        self.redraw()
+
     async def action_resize(self, rows: int, cols: int) -> None:
         """Change the grid of the view, if it has one.
 
@@ -503,6 +511,7 @@ class Explorer(App[None]):
             highlighted=self.highlighted,
             shown=self._shown(),
             axis=self.axis,
+            scale=self.scale,
             load=self._load,
             colour=self._colour,
         )
@@ -531,6 +540,8 @@ class Explorer(App[None]):
             parts.append(Text(f'{self.view.key}: "{view_filter}"'))
         if self.view.uses_axis:
             parts.append(Text(f"[x: {self.axis}]"))
+        if self.view.grid is not None:
+            parts.append(Text(f"[y: {self.scale}]"))
         entry = self.index.entries.get(self.highlighted or "")
         if entry is not None:
             state = entry.state()

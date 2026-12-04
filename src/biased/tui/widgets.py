@@ -6,11 +6,12 @@ together in the help (``j/k``: "Down/up").
 
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping
-from typing import ClassVar, Protocol
+from enum import StrEnum
+from typing import ClassVar, Protocol, cast
 
 from rich.color import Color
 from rich.text import Text
-from textual.app import ComposeResult
+from textual.app import ComposeResult, RenderResult
 from textual.binding import Binding, BindingType
 from textual.containers import Grid, Vertical, VerticalScroll
 from textual.coordinate import Coordinate
@@ -39,6 +40,13 @@ SCROLL_BINDINGS: list[BindingType] = [
     Binding("ctrl+d", "page_down", PAGE_DOWN_UP, id="page-down"),
     Binding("ctrl+u", "page_up", PAGE_DOWN_UP, id="page-up"),
 ]
+
+
+class Scale(StrEnum):
+    """The y-axis scale of the charts; the values are plotext's names."""
+
+    LINEAR = "linear"
+    LOG = "log"
 
 
 def free_colour(taken: Collection[str]) -> str:
@@ -244,6 +252,50 @@ class RunsTable(DataTable[Text]):
         self.move_cursor(row=self.row_count - 1)
 
 
+class _Monitor(Protocol):
+    """The private per-figure state of plotext that :class:`LogSafePlot` copies."""
+
+    # Per y-axis side, "linear" or "log"
+    yscale: list[str]
+
+    def copy(self) -> "_Monitor":
+        """A deep copy."""
+        ...
+
+
+class _Figure(Protocol):
+    """A plotext figure as :class:`LogSafePlot` uses it; its type stubs omit ``monitor``."""
+
+    monitor: _Monitor
+
+
+class LogSafePlot(PlotextPlot):
+    """A plot that draws the same log-scale chart on every repaint.
+
+    plotext's ``build`` replaces a log-scale figure's data with its logarithm, so a second build
+    takes the logarithm again (plotext 5.3).
+    """
+
+    def render(self) -> RenderResult:
+        """Build the plot from a copy of a log-scale figure's state.
+
+        Returns
+        -------
+        RenderResult
+            The rendered plot.
+        """
+        figure = cast(_Figure, self.plt)
+        if Scale.LOG.value not in figure.monitor.yscale:
+            return super().render()
+        # HACK: swaps plotext's private per-figure state for a copy while it builds
+        kept = figure.monitor
+        figure.monitor = kept.copy()
+        try:
+            return super().render()
+        finally:
+            figure.monitor = kept
+
+
 class Chart(Vertical):
     """One focusable chart: its title on the first line, the plot below."""
 
@@ -265,7 +317,7 @@ class Chart(Vertical):
             A label, then the plot.
         """  # noqa: DOC402, DOC404
         yield Label()
-        plot = PlotextPlot()
+        plot = LogSafePlot()
         # Plotext's "clear" theme draws on the terminal's own background
         plot.theme = "clear"
         yield plot
@@ -284,6 +336,34 @@ class Chart(Vertical):
             The text; empty for an empty slot.
         """
         self.query_one(Label).update(Text(title))
+
+    def line(self, xs: list[float], ys: list[float], colour: str, scale: Scale) -> None:
+        """Plot a series, thinned by :func:`thin`, on the y-axis ``scale``.
+
+        On :attr:`Scale.LOG` only the points with ``y > 0`` are plotted, and a series without
+        any plots nothing.
+
+        Parameters
+        ----------
+        xs : list[float]
+            The x values.
+        ys : list[float]
+            The y values; as many as ``xs``.
+        colour : str
+            A ``[tui]`` ``palette`` name.
+        scale : Scale
+            The y-axis scale of the whole chart.
+        """
+        if scale is Scale.LOG:
+            points = [(x, y) for x, y in zip(xs, ys, strict=True) if y > 0]
+            xs, ys = [x for x, _ in points], [y for _, y in points]
+        # plotext fails to build a log chart without points
+        if not xs:
+            return
+        plt = self.plot.plt
+        # plotext tests the scale with `is` against its own literal; an enum member reads as linear
+        plt.yscale(scale.value)
+        plt.plot(*thin(xs, ys), marker="braille", color=plotext_colour(colour))
 
 
 type Draw = Callable[[Chart, str], None]

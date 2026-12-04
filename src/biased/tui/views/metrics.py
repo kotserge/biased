@@ -4,7 +4,7 @@ from biased.core.clock import parse_iso
 from biased.tui.series import metric_names, series
 from biased.tui.views.base import Context
 from biased.tui.views.chart import ChartView
-from biased.tui.widgets import Chart, plotext_colour, thin
+from biased.tui.widgets import Chart
 
 
 class MetricsView(ChartView):
@@ -48,7 +48,5 @@ class MetricsView(ChartView):
         for run_id in context.shown:
             created = parse_iso(context.index.entries[run_id].meta["created"])
             records = context.load(run_id).metric_records()
-            xs, ys = thin(*series(records, name, context.axis, created))
-            if xs:
-                colour = plotext_colour(context.colour(run_id))
-                chart.plot.plt.plot(xs, ys, marker="braille", color=colour)
+            xs, ys = series(records, name, context.axis, created)
+            chart.line(xs, ys, context.colour(run_id), context.scale)

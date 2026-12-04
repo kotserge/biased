@@ -14,7 +14,7 @@ from textual.widget import Widget
 from textual.widgets import Input
 
 from biased.store.reader import Index, RunReader
-from biased.tui.widgets import ChartGrid
+from biased.tui.widgets import ChartGrid, Scale
 
 
 @dataclass
@@ -33,6 +33,8 @@ class Context:
         The runs overlaid in charts: the selection, else the highlighted run.
     axis : str
         The metric charts' x-axis.
+    scale : Scale
+        Every chart's y-axis scale.
     load : Callable[[str], RunReader]
         A run's streams, read so far.
     colour : Callable[[str], str]
@@ -44,6 +46,7 @@ class Context:
     highlighted: str | None
     shown: list[str]
     axis: str
+    scale: Scale
     load: Callable[[str], RunReader]
     colour: Callable[[str], str]
 

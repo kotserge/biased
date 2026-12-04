@@ -2,7 +2,7 @@
 
 from biased.tui.views.base import Context
 from biased.tui.views.chart import ChartView
-from biased.tui.widgets import Chart, plotext_colour, thin
+from biased.tui.widgets import Chart
 
 
 class SystemView(ChartView):
@@ -53,5 +53,4 @@ class SystemView(ChartView):
         points = [(s["time"], s["values"].get(quantity)) for s in samples]
         xs = [(t - origin) / 60 for t, v in points if v is not None]
         ys = [v for _, v in points if v is not None]
-        colour = plotext_colour(context.colour(context.highlighted))
-        chart.plot.plt.plot(*thin(xs, ys), marker="braille", color=colour)
+        chart.line(xs, ys, context.colour(context.highlighted), context.scale)

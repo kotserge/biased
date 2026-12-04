@@ -11,7 +11,7 @@ import pytest
 from rich.console import Console
 from textual.geometry import Offset, Region
 from textual.selection import Selection
-from textual.widgets import Input, Static
+from textual.widgets import Input, Label, Static
 from toyrun import WAIT, start_toy, wait_for_line
 
 import biased
@@ -32,6 +32,7 @@ from biased.tui.widgets import (
     HelpScreen,
     LogView,
     RunsTable,
+    Scale,
     ScrollPane,
     plotext_colour,
 )
@@ -175,6 +176,31 @@ async def test_views_and_vim_keys(
         await pilot.press("left_square_bracket")
         assert not app.query_one("#runs-pane").display
     assert _snapshot(tmp_path) == before
+
+
+async def test_y_switches_the_charts_to_a_log_scale_without_values_up_to_zero(
+    tmp_path: Path, two_runs: list[str]
+) -> None:
+    app = Explorer(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("tab")
+        assert isinstance(app.view, MetricsView)
+        assert "[y: linear]" in _text(app, "#status-left")
+
+        # The toy's epoch starts at 0, which a log chart cannot draw
+        await pilot.press("y")
+        await pilot.pause()
+        assert app.scale is Scale.LOG
+        assert "[y: log]" in _text(app, "#status-left")
+        grid = app.query_one("#metrics ChartGrid", ChartGrid)
+        shown = [chart for chart in grid.charts if chart.display]
+        assert "epoch" in [str(chart.query_one(Label).content) for chart in shown]
+        # The app has painted them once; a repaint builds them again
+        for chart in shown:
+            chart.plot.render()
+
+        await pilot.press("y")
+        assert app.scale is Scale.LINEAR
 
 
 def test_overview_sections_count_their_items_and_blank_none() -> None:
