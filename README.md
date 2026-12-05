@@ -5,7 +5,7 @@ A local, file-based run logger for machine learning projects, with a terminal ex
 ## Installation
 
 ```bash
-uv add "biased[tui] @ git+ssh://git@gitlab.kotchourko.space:2222/machine-learning/biased.git@v0.7.0"
+uv add "biased[tui] @ git+ssh://git@gitlab.kotchourko.space:2222/machine-learning/biased.git@v0.7.1"
 ```
 
 Extras: `tui` (the terminal explorer), `lightning` (the Lightning adapter), `nvidia` (GPU samples through NVML).
