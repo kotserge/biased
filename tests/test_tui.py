@@ -286,6 +286,23 @@ async def test_m_averages_runs_that_differ_only_in_their_seed(
         assert "[grouped]" not in _text(app, "#status-left")
 
 
+async def test_the_overview_draws_the_lineage_of_a_run_with_relatives(tmp_path: Path) -> None:
+    with biased.start(tmp_path) as base:
+        path = base.staging("w.pt")
+        path.write_bytes(b"w")
+        base.save_checkpoint(path, move=True)
+    with biased.start(tmp_path, kind="finetune", parents=[base.id]) as child:
+        pass
+    app = Explorer(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        assert app.highlighted == child.id
+        overview = app.query_one(OverviewText)
+        text = overview.text(overview.size.width).plain
+        assert "Lineage [2 items]" in text
+        assert f"`-- {child.id[-8:]}" in text and "finetune finished  (this run)" in text
+
+
 async def test_y_switches_the_charts_to_a_log_scale_without_values_up_to_zero(
     tmp_path: Path, two_runs: list[str]
 ) -> None:

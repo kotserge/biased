@@ -12,6 +12,7 @@ from textual.geometry import Offset, Size
 from textual.selection import Selection
 from textual.widget import Widget
 
+from biased.sdk.lineage import tree_rows
 from biased.sdk.query import describe, flatten
 from biased.tui.settings import tui
 from biased.tui.views.base import Context, View, line_range
@@ -235,6 +236,31 @@ class OverviewText(Widget):
         return len(self.text(width).plain.splitlines())
 
 
+def lineage(context: Context, run_id: str) -> dict[str, str]:
+    """The trees holding ``run_id``: per run, its branches and short id, and its kind and state.
+
+    Parameters
+    ----------
+    context : Context
+        What the app has read so far.
+    run_id : str
+        The run whose trees are drawn; marked ``(this run)``.
+
+    Returns
+    -------
+    dict[str, str]
+        In tree order; a run under several parents shows once, at its last place.
+    """
+    entries = context.index.entries
+    parents = {key: [p["id"] for p in e.meta["parents"]] for key, e in entries.items()}
+    rows = {}
+    for prefix, other in tree_rows(parents, run_id):
+        entry = entries[other]
+        mark = "  (this run)" if other == run_id else ""
+        rows[prefix + other[-8:]] = f"{entry.meta['kind']} {entry.state()}{mark}"
+    return rows
+
+
 class OverviewView(View):
     """The highlighted run: state and identity, then provenance, summary, files and config."""
 
@@ -291,6 +317,8 @@ class OverviewView(View):
         run_values = {k: v for k, v in description.items() if not isinstance(v, dict)}
         run_values["parents"] = [parent["id"] for parent in run_values["parents"]]
         sections: list[tuple[str, Mapping[str, Any]]] = [("Run", run_values)]
+        if run_values["parents"] or run_values["children"]:
+            sections.append(("Lineage", lineage(context, context.highlighted)))
         for key, value in description.items():
             if isinstance(value, dict):
                 sections.append((key.capitalize(), flatten(value)))
