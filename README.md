@@ -88,6 +88,8 @@ biased tag <id> <tag>...   # add tags to a run (-d removes them)
 biased note <id> "<text>"  # set the note of a run ("" clears it)
 biased reproduce <id>      # a git worktree at the run's commit with its uncommitted changes applied
 biased sync host:runs      # copy new and changed runs from another root with rsync (--no-files: no checkpoints)
+biased du [<id>...]        # disk usage per run: checkpoints, artifacts, logs and the rest
+biased gc                  # delete staged and orphaned files of runs not running (--failed: failed runs' checkpoints too)
 biased tui             # browse and plot the runs
 ```
 

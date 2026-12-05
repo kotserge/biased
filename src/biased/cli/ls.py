@@ -3,7 +3,7 @@
 import argparse
 from typing import Any
 
-from biased.cli.common import Commands, lookup_errors, root_option
+from biased.cli.common import Commands, lookup_errors, print_table, root_option
 from biased.core.clock import age
 from biased.sdk.search import RunFields, ordered, parse
 from biased.store.reader import Index, existing_root
@@ -62,6 +62,4 @@ def run(args: argparse.Namespace) -> None:
         row = (entry.id, fields["kind"], fields["state"], age(fields["created"]))
         row += (",".join(fields["tags"]),)
         rows.append((*row, fields.get(args.sort, "")) if args.sort else row)
-    widths = [max(len(str(row[column])) for row in rows) for column in range(len(header))]
-    for row in rows:
-        print("  ".join(str(value).ljust(width) for value, width in zip(row, widths, strict=True)))
+    print_table(rows)
