@@ -9,7 +9,7 @@ import argparse
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from biased.cli import ls, new_id, note, reproduce, rm, show, tag, tui
+from biased.cli import ls, new_id, note, reproduce, rm, show, sync, tag, tui
 from biased.core import plugins
 
 COMMANDS: dict[str, Callable[[Any], None]] = {
@@ -19,6 +19,7 @@ COMMANDS: dict[str, Callable[[Any], None]] = {
     "reproduce": reproduce.register,
     "rm": rm.register,
     "show": show.register,
+    "sync": sync.register,
     "tag": tag.register,
     "tui": tui.register,
 }

@@ -87,6 +87,7 @@ biased rm <id>...      # delete runs, after a confirmation (-y skips it, -f allo
 biased tag <id> <tag>...   # add tags to a run (-d removes them)
 biased note <id> "<text>"  # set the note of a run ("" clears it)
 biased reproduce <id>      # a git worktree at the run's commit with its uncommitted changes applied
+biased sync host:runs      # copy new and changed runs from another root with rsync (--no-files: no checkpoints)
 biased tui             # browse and plot the runs
 ```
 
@@ -101,6 +102,11 @@ biased ls -w "config.lr<1e-3 state=finished tags=sweep" -s summary.val/loss.best
 Keys are `id`, `kind`, `state`, `created`, `tags`, `note`, `parents`, `config.<key>` and `summary.<metric>.<last|best|last_step|best_step>`, as `biased.runs()` names its columns.
 Operators are `=`, `!=`, `<`, `<=`, `>`, `>=` and `~` (regex search); two numbers compare as numbers, anything else as text, case ignored.
 A list such as `tags` passes when an item does, and `!=` when none equals; a run without the key fails the term.
+
+### Runs on another machine
+
+`biased sync` copies runs from a cluster's root into the local one and never deletes; run it again to update them.
+A copied run that is still running shows as dead once its last copied heartbeat is older than the heartbeat timeout; the next sync revives it.
 
 ### Settings
 
