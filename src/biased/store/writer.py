@@ -46,26 +46,36 @@ from biased.store.settings import store
 
 logger = logging.getLogger(__name__)
 
-# The .gitignore of a root that make_run_dir creates: git leaves every run directory out
+# The .gitignore of a root that make_root creates: git leaves every run directory out
 ROOT_GITIGNORE = "# Created by biased\n*\n"
 
 
-def make_run_dir(path: Path) -> None:
-    """Create the run directory ``path``; a root it creates holds :data:`ROOT_GITIGNORE`.
+def make_root(root: Path) -> None:
+    """Create the directory of run directories ``root``, holding :data:`ROOT_GITIGNORE`.
 
     A root that exists already is left as it is.
+
+    Parameters
+    ----------
+    root : Path
+        The root.
+    """
+    try:
+        root.mkdir(parents=True)
+    except FileExistsError:
+        return
+    (root / ".gitignore").write_text(ROOT_GITIGNORE)
+
+
+def make_run_dir(path: Path) -> None:
+    """Create the run directory ``path`` and, with :func:`make_root`, its root.
 
     Parameters
     ----------
     path : Path
         A run directory, whose parent is the root.
     """
-    try:
-        path.parent.mkdir(parents=True)
-    except FileExistsError:
-        pass
-    else:
-        (path.parent / ".gitignore").write_text(ROOT_GITIGNORE)
+    make_root(path.parent)
     path.mkdir(exist_ok=True)
 
 
