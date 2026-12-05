@@ -90,6 +90,10 @@ max_points = 2000
 # Cycled by `x`: the weight of the past in each chart line's moving average, each in [0, 1);
 # the first is the start
 smoothing = [0.0, 0.6, 0.9, 0.99]
+# Toggled by `m`: the metric charts average the shown runs whose configs are equal apart from
+# these keys (dotted for nested keys, such as "trainer.seed"), drawing each group's mean and
+# its mean plus and minus one standard deviation
+group_ignore = ["seed"]
 # Chart grid rows and columns stay within 1..max_grid
 max_grid = 6
 # Between the parts of the status bar

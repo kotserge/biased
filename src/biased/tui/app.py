@@ -86,6 +86,7 @@ THEME_KEYS = "Next theme: terminal dark/light, then Textual dark/light"
 AXIS_KEYS = "Next/previous x-axis: step, time, then any rising metric"
 SMOOTHING_KEYS = "More/less smoothing of the chart lines; wraps around"
 SCALE_KEYS = "Linear or log y-axis; log drops values <= 0"
+GROUP_KEYS = "Average the runs whose configs differ only in [tui] group_ignore, or not"
 
 
 class Explorer(App[None]):
@@ -123,6 +124,7 @@ class Explorer(App[None]):
         Binding("X", "cycle_smoothing(-1)", SMOOTHING_KEYS, id="less-smoothing"),
         Binding("y", "cycle_scale(1)", SCALE_KEYS, id="next-scale"),
         Binding("Y", "cycle_scale(-1)", SCALE_KEYS, id="previous-scale"),
+        Binding("m", "toggle_groups", GROUP_KEYS, id="groups"),
         Binding("left_square_bracket", "toggle_runs", "Show or hide the run list", id="runs"),
         Binding("t", "cycle_theme", THEME_KEYS, id="theme"),
         Binding("c", "resize(0, 1)", "More/fewer chart columns", id="more-columns"),
@@ -148,6 +150,7 @@ class Explorer(App[None]):
         self.axis = STEP
         self.scale = Scale.LINEAR
         self.smoothing = self.settings.smoothing[0]
+        self.grouped = False
         self.runs_hidden = False
         self._polls = 0
 
@@ -481,6 +484,11 @@ class Explorer(App[None]):
         self.scale = cycled(list(Scale), self.scale, delta)
         self.redraw()
 
+    def action_toggle_groups(self) -> None:
+        """Average groups of runs in the metric charts, or draw each run."""
+        self.grouped = not self.grouped
+        self.redraw()
+
     async def action_resize(self, rows: int, cols: int) -> None:
         """Change the grid of the view, if it has one.
 
@@ -568,6 +576,7 @@ class Explorer(App[None]):
             axis=self.axis,
             scale=self.scale,
             smoothing=self.smoothing,
+            grouped=self.grouped,
             load=self._load,
             colour=self._colour,
             fields=self.fields,
@@ -597,6 +606,8 @@ class Explorer(App[None]):
             parts.append(Text(f'{self.view.key}: "{view_filter}"'))
         if self.view.uses_axis:
             parts.append(Text(f"[x: {self.axis}]"))
+            if self.grouped:
+                parts.append(Text("[grouped]"))
         if self.view.grid is not None:
             parts.append(Text(f"[y: {self.scale}]"))
             parts.append(Text(f"[smoothing: {self.smoothing:g}]"))

@@ -38,6 +38,8 @@ class Context:
         Every chart's y-axis scale.
     smoothing : float
         Every chart line's moving average weight, one of ``[tui]`` ``smoothing``.
+    grouped : bool
+        Whether the metric charts average groups of runs; see ``[tui]`` ``group_ignore``.
     load : Callable[[str], RunReader]
         A run's streams, read so far.
     colour : Callable[[str], str]
@@ -53,6 +55,7 @@ class Context:
     axis: str
     scale: Scale
     smoothing: float
+    grouped: bool
     load: Callable[[str], RunReader]
     colour: Callable[[str], str]
     fields: RunFields

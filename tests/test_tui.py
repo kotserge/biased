@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from rich.console import Console
@@ -25,16 +26,18 @@ from biased.core.schema import RunMeta, Status
 from biased.store.reader import Index
 from biased.tui.app import Explorer, terminal_theme
 from biased.tui.logtext import as_terminal_shows
-from biased.tui.series import smoothed
+from biased.tui.series import aggregate, smoothed
 from biased.tui.settings import tui
 from biased.tui.views.compare import CompareTable, CompareView, compared
-from biased.tui.views.metrics import MetricsView
+from biased.tui.views.metrics import MetricsView, groups
 from biased.tui.views.overview import OverviewText, OverviewView, section, shorten
 from biased.tui.views.system import SystemView
 from biased.tui.widgets import (
+    Chart,
     ChartGrid,
     HelpScreen,
     LogView,
+    Marker,
     RunsTable,
     Scale,
     ScrollPane,
@@ -233,6 +236,54 @@ async def test_compare_shows_the_selected_runs_side_by_side_and_sorts_them(
 
         await pilot.press("a")
         assert "config.lr" in [str(row.key.value) for row in table.ordered_rows]
+
+
+def test_aggregate_averages_lines_within_their_own_range() -> None:
+    xs, mean, std = aggregate([([0, 2], [0.0, 2.0]), ([1, 2, 3], [3.0, 4.0, 5.0]), ([], [])])
+    assert xs == [0, 1, 2, 3]
+    # At x=1 the first line is interpolated to 1.0; at 0 and 3 one line counts
+    assert mean == [0.0, 2.0, 3.0, 5.0]
+    assert std == [0.0, 1.0, 1.0, 0.0]
+    assert aggregate([]) == ([], [], [])
+
+
+def test_groups_ignore_the_named_config_keys() -> None:
+    configs = {
+        "a": {"id": "a", "config.lr": 0.1, "config.seed": 1},
+        "b": {"id": "b", "config.lr": 0.1, "config.seed": 2},
+        "c": {"id": "c", "config.lr": 0.2, "config.seed": 1},
+    }
+    assert groups(configs, ["seed"]) == [["a", "b"], ["c"]]
+    assert groups(configs, []) == [["a"], ["b"], ["c"]]
+
+
+async def test_m_averages_runs_that_differ_only_in_their_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for lr, seed in ((0.1, 1), (0.1, 2), (0.2, 1)):
+        with biased.start(tmp_path, config={"lr": lr, "seed": seed}) as run:
+            for step in range(1, 6):
+                run.log({"loss": lr * seed / step}, step=step)
+    markers: list[Marker] = []
+    line = Chart.line
+
+    def record(chart: Chart, *args: Any) -> None:
+        markers.append(args[5] if len(args) > 5 else Marker.SOLID)
+        line(chart, *args)
+
+    monkeypatch.setattr(Chart, "line", record)
+    app = Explorer(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("space", "j", "space", "j", "space", "tab", "tab")
+        assert isinstance(app.view, MetricsView)
+        markers.clear()
+        await pilot.press("m")
+        assert "[grouped]" in _text(app, "#status-left")
+        assert "2 groups of 3 runs" in _header(app)
+        # Selected newest first: the single run draws its line, the pair its mean and spread
+        assert markers == [Marker.SOLID, Marker.SOLID, Marker.DOTTED, Marker.DOTTED]
+        await pilot.press("m")
+        assert "[grouped]" not in _text(app, "#status-left")
 
 
 async def test_y_switches_the_charts_to_a_log_scale_without_values_up_to_zero(

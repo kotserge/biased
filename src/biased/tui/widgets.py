@@ -43,6 +43,13 @@ SCROLL_BINDINGS: list[BindingType] = [
 ]
 
 
+class Marker(StrEnum):
+    """How a chart line draws its points; the values are plotext's names."""
+
+    SOLID = "braille"
+    DOTTED = "dot"
+
+
 class Scale(StrEnum):
     """The y-axis scale of the charts; the values are plotext's names."""
 
@@ -339,7 +346,13 @@ class Chart(Vertical):
         self.query_one(Label).update(Text(title))
 
     def line(
-        self, xs: list[float], ys: list[float], colour: str, scale: Scale, smoothing: float
+        self,
+        xs: list[float],
+        ys: list[float],
+        colour: str,
+        scale: Scale,
+        smoothing: float,
+        marker: Marker = Marker.SOLID,
     ) -> None:
         """Plot a series, smoothed by :func:`smoothed`, then thinned by :func:`thin`.
 
@@ -358,6 +371,8 @@ class Chart(Vertical):
             The y-axis scale of the whole chart.
         smoothing : float
             The weight of the past in the moving average, in ``[0, 1)``.
+        marker : Marker
+            Solid for a series, dotted for the spread around a mean.
         """
         ys = smoothed(ys, smoothing)
         if scale is Scale.LOG:
@@ -369,7 +384,7 @@ class Chart(Vertical):
         plt = self.plot.plt
         # plotext tests the scale with `is` against its own literal; an enum member reads as linear
         plt.yscale(scale.value)
-        plt.plot(*thin(xs, ys), marker="braille", color=plotext_colour(colour))
+        plt.plot(*thin(xs, ys), marker=marker.value, color=plotext_colour(colour))
 
 
 type Draw = Callable[[Chart, str], None]

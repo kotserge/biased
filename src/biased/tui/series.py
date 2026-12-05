@@ -3,6 +3,8 @@
 import math
 from collections.abc import Sequence
 
+import numpy as np
+
 from biased.core.schema import MetricRecord
 
 STEP, TIME = "step", "time"
@@ -120,3 +122,33 @@ def smoothed(ys: Sequence[float], weight: float) -> list[float]:
         # The average starts at 0; dividing by the weight it has gathered removes that bias
         out.append(average / (1 - weight**count))
     return out
+
+
+def aggregate(
+    lines: Sequence[tuple[Sequence[float], Sequence[float]]],
+) -> tuple[list[float], list[float], list[float]]:
+    """The mean and standard deviation of ``lines`` at every x value of any of them.
+
+    Each line is interpolated linearly between its points and counts only within its own x
+    range, so lines logged at different steps or times still average.
+
+    Parameters
+    ----------
+    lines : Sequence[tuple[Sequence[float], Sequence[float]]]
+        ``(xs, ys)`` per line, ``xs`` not decreasing; lines without points are skipped.
+
+    Returns
+    -------
+    tuple[list[float], list[float], list[float]]
+        The x values, sorted, and at each the mean and the standard deviation (0 where one line
+        counts); all empty without points.
+    """
+    present = [(np.asarray(xs, float), np.asarray(ys, float)) for xs, ys in lines if len(xs)]
+    if not present:
+        return [], [], []
+    grid = np.unique(np.concatenate([xs for xs, _ in present]))
+    stacked = np.full((len(present), len(grid)), np.nan)
+    for row, (xs, ys) in enumerate(present):
+        inside = (grid >= xs[0]) & (grid <= xs[-1])
+        stacked[row, inside] = np.interp(grid[inside], xs, ys)
+    return grid.tolist(), np.nanmean(stacked, axis=0).tolist(), np.nanstd(stacked, axis=0).tolist()
