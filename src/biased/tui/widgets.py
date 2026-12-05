@@ -44,10 +44,10 @@ SCROLL_BINDINGS: list[BindingType] = [
 
 
 class Marker(StrEnum):
-    """How a chart line draws its points; the values are plotext's names."""
+    """How a chart line draws its points: a plotext marker name, or the character drawn."""
 
     SOLID = "braille"
-    DOTTED = "dot"
+    DOTTED = "."
 
 
 class Scale(StrEnum):

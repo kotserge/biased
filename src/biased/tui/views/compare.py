@@ -65,6 +65,11 @@ class CompareTable(DataTable[Text]):
 
     DEFAULT_CSS = """
     CompareTable { background: transparent; height: 1fr; }
+    /* Run ids are drawn in their palette colours, which a coloured header would hide */
+    CompareTable > .datatable--header, CompareTable:ansi > .datatable--header {
+        background: transparent;
+    }
+    CompareTable > .datatable--fixed { background: transparent; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("j", "cursor_down", DOWN_UP, id="down"),
@@ -112,7 +117,7 @@ class CompareView(View):
             The placeholder, then the table.
         """  # noqa: DOC402, DOC404
         yield Placeholder()
-        yield CompareTable(cursor_type="row", zebra_stripes=True)
+        yield CompareTable(cursor_type="row", zebra_stripes=True, fixed_columns=1)
 
     def body(self) -> Widget:
         """The table.

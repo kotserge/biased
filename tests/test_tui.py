@@ -280,8 +280,8 @@ async def test_m_averages_runs_that_differ_only_in_their_seed(
         await pilot.press("m")
         assert "[grouped]" in _text(app, "#status-left")
         assert "2 groups of 3 runs" in _header(app)
-        # Selected newest first: the single run draws its line, the pair its mean and spread
-        assert markers == [Marker.SOLID, Marker.SOLID, Marker.DOTTED, Marker.DOTTED]
+        # Selected newest first: the single run draws its line, the pair its spread and mean
+        assert markers == [Marker.SOLID, Marker.DOTTED, Marker.DOTTED, Marker.SOLID]
         await pilot.press("m")
         assert "[grouped]" not in _text(app, "#status-left")
 

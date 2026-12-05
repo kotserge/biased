@@ -88,12 +88,12 @@ class MetricsView(ChartView):
             # Each run is smoothed before the group averages
             lines = [(xs, smoothed(ys, context.smoothing)) for xs, ys in lines]
             xs, mean, std = aggregate(lines)
+            # The mean is drawn last, over the spread where they share a cell
+            if len(group) > 1:
+                for sign in (1, -1):
+                    spread = [m + sign * s for m, s in zip(mean, std, strict=True)]
+                    chart.line(xs, spread, colour, context.scale, 0.0, Marker.DOTTED)
             chart.line(xs, mean, colour, context.scale, 0.0)
-            if len(group) < 2:
-                continue
-            for sign in (1, -1):
-                spread = [m + sign * s for m, s in zip(mean, std, strict=True)]
-                chart.line(xs, spread, colour, context.scale, 0.0, Marker.DOTTED)
 
     def draw(self, context: Context) -> None:
         """Chart the metrics; grouped, say how many groups the shown runs form.
@@ -105,7 +105,8 @@ class MetricsView(ChartView):
         """
         super().draw(context)
         if context.grouped:
-            self.info += f"  {len(self._groups(context))} groups of {len(context.shown)} runs"
+            count = len(self._groups(context))
+            self.info += f"  {count} group{'s' * (count != 1)} of {len(context.shown)} runs"
 
     def _groups(self, context: Context) -> list[list[str]]:
         configs = {
