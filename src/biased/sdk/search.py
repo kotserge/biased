@@ -1,4 +1,4 @@
-"""The explorer's filters: a regular expression searched in each name, case ignored."""
+"""Searching names and runs: a regular expression searched in each name, case ignored."""
 
 import re
 from collections.abc import Callable

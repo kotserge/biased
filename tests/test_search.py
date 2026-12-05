@@ -1,6 +1,6 @@
 """The explorer's filter: a regular expression, case ignored, literal when it does not compile."""
 
-from biased.tui.search import matcher
+from biased.sdk.search import matcher
 
 
 def test_the_filter_is_a_regex_searched_case_ignored() -> None:

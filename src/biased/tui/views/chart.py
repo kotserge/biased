@@ -6,7 +6,7 @@ from textual.app import ComposeResult
 from textual.widget import Widget
 from textual.widgets import Input
 
-from biased.tui.search import matcher
+from biased.sdk.search import matcher
 from biased.tui.settings import tui
 from biased.tui.views.base import Context, View
 from biased.tui.widgets import Chart, ChartGrid, Placeholder

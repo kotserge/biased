@@ -19,8 +19,8 @@ from textual.widgets import ContentSwitcher, Input, Static
 
 from biased.core.clock import age
 from biased.core.rules import State
+from biased.sdk.search import matcher
 from biased.store.reader import Index, RunReader
-from biased.tui.search import matcher
 from biased.tui.series import STEP, axes
 from biased.tui.settings import tui
 from biased.tui.views import View, views
