@@ -40,7 +40,7 @@ def run(args: argparse.Namespace) -> None:
     rows: list[tuple[str, ...]] = [HEADER]
     for entry in index.entries.values():
         meta = entry.meta
-        tags = ",".join(meta["tags"])
+        tags = ",".join(entry.tags)
         rows.append((entry.id, meta["kind"], str(entry.state()), age(meta["created"]), tags))
     widths = [max(len(str(row[column])) for row in rows) for column in range(len(HEADER))]
     for row in rows:

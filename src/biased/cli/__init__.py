@@ -9,14 +9,16 @@ import argparse
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from biased.cli import ls, new_id, rm, show, tui
+from biased.cli import ls, new_id, note, rm, show, tag, tui
 from biased.core import plugins
 
 COMMANDS: dict[str, Callable[[Any], None]] = {
     "id": new_id.register,
     "ls": ls.register,
+    "note": note.register,
     "rm": rm.register,
     "show": show.register,
+    "tag": tag.register,
     "tui": tui.register,
 }
 

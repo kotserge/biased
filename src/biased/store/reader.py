@@ -18,6 +18,7 @@ from biased.core.layout import RunLayout, layout, root_dir
 from biased.core.rules import (
     FileKind,
     State,
+    current_tags,
     live,
     names_parent,
     resume_steps,
@@ -26,6 +27,7 @@ from biased.core.rules import (
     visible,
 )
 from biased.core.schema import (
+    Annotations,
     At,
     FileRecord,
     MetricRecord,
@@ -178,16 +180,47 @@ def children(run_id: str, root: str | os.PathLike[str] | None = None) -> list[st
 
 @dataclass
 class Entry:
-    """One run of the index: ``run.json`` and ``status.json``."""
+    """One run of the index: ``run.json``, ``status.json`` and ``annotations.json``."""
 
     dir: Path
     meta: RunMeta
     status: Status | None
+    annotations: Annotations | None = None
+    # The modification time of annotations.json when last read; None while it is missing
+    annotated: int | None = None
 
     @property
     def id(self) -> str:
         """The run id."""
         return self.meta["id"]
+
+    @property
+    def tags(self) -> list[str]:
+        """The current tags; see :func:`~biased.core.rules.current_tags`."""
+        return current_tags(self.meta, self.annotations)
+
+    @property
+    def note(self) -> str:
+        """The note; empty without one."""
+        return self.annotations["note"] if self.annotations else ""
+
+    def refresh_annotations(self) -> bool:
+        """Re-read ``annotations.json`` if its modification time changed.
+
+        Returns
+        -------
+        bool
+            Whether it was re-read.
+        """
+        path = RunLayout(self.dir).annotations
+        try:
+            stamp = path.stat().st_mtime_ns
+        except FileNotFoundError:
+            stamp = None
+        if stamp == self.annotated:
+            return False
+        self.annotated, self.annotations = stamp, read_json(path)
+        return True
 
     def state(self, now: float | None = None) -> State:
         """The run state, ``dead`` on a stale heartbeat.
@@ -227,12 +260,12 @@ class Index:
         self.incompatible: set[str] = set()
 
     def refresh(self) -> bool:
-        """Read new runs and the status of every run not finished; whether anything changed.
+        """Read new runs, the status of every run not finished and changed annotations.
 
         Returns
         -------
         bool
-            Whether a run was added or a status changed.
+            Whether a run was added, or a status or annotations changed.
         """
         changed = False
         for directory in run_dirs(self.root):
@@ -251,6 +284,7 @@ class Index:
             self.entries[name] = Entry(directory, meta, read_json(run.status))
             changed = True
         for entry in self.entries.values():
+            changed |= entry.refresh_annotations()
             if entry.status and State(entry.status["state"]) in TERMINAL:
                 continue
             status = read_json(RunLayout(entry.dir).status)
@@ -302,6 +336,7 @@ class RunReader:
             raise FileNotFoundError(self.layout.run)
         self.meta: RunMeta = meta
         self.status: Status | None = None
+        self.annotations: Annotations | None = None
         self.segments: list[Segment] = []
         self._records: list[MetricRecord] = []
         self._files: list[FileRecord] = []
@@ -315,7 +350,7 @@ class RunReader:
         return self._tails[path]
 
     def refresh(self) -> bool:
-        """Re-read the status; read new segments and what the streams appended.
+        """Re-read the status and annotations; read new segments and what the streams appended.
 
         A new segment re-applies the resume rule to everything read so far.
 
@@ -326,6 +361,7 @@ class RunReader:
             does not count, as every heartbeat writes one.
         """
         self.status = read_json(self.layout.status)
+        self.annotations = read_json(self.layout.annotations)
         changed = False
         if self.layout.segment(len(self.segments)).exists():
             self.segments = read_segments(self.layout)
@@ -355,6 +391,16 @@ class RunReader:
     def state(self) -> State:
         """The state, ``dead`` for a running run with a stale heartbeat."""
         return run_state(self.status)
+
+    @property
+    def tags(self) -> list[str]:
+        """The current tags; see :func:`~biased.core.rules.current_tags`."""
+        return current_tags(self.meta, self.annotations)
+
+    @property
+    def note(self) -> str:
+        """The note; empty without one."""
+        return self.annotations["note"] if self.annotations else ""
 
     @property
     def resumed_from(self) -> list[int | None]:

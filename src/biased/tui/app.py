@@ -250,7 +250,7 @@ class Explorer(App[None]):
         entries = [
             e
             for e in self.index.entries.values()
-            if any(match(field) for field in (e.id, e.meta["kind"], *e.meta["tags"]))
+            if any(match(field) for field in (e.id, e.meta["kind"], *e.tags))
         ]
         with table.prevent(RunsTable.RowHighlighted):
             table.clear()

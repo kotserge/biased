@@ -74,7 +74,7 @@ run.metrics()  # a DataFrame, one row per log call
 run.checkpoint(at="best").path  # the checkpoint's path; .step and .value too
 run.artifact("confusion.png").path
 run.summary(), run.config(), run.provenance(), run.system(), run.logs()
-run.state, run.reason, run.parents, run.children()
+run.state, run.reason, run.tags, run.note, run.parents, run.children()
 ```
 
 ### Command line
@@ -84,6 +84,8 @@ biased id              # a new run id
 biased ls              # one line per run under ./runs
 biased show <id>       # state, lineage, provenance, summary, files and config
 biased rm <id>...      # delete runs, after a confirmation (-y skips it, -f allows orphaning children)
+biased tag <id> <tag>...   # add tags to a run (-d removes them)
+biased note <id> "<text>"  # set the note of a run ("" clears it)
 biased tui             # browse and plot the runs
 ```
 

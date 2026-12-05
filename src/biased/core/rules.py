@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Any
 
 from biased.core.schema import (
+    Annotations,
     At,
     FileRecord,
     MetricRecord,
@@ -454,3 +455,60 @@ def names_parent(meta: RunMeta, run_id: str) -> bool:
         ``True`` when any parent has that id.
     """
     return any(parent["id"] == run_id for parent in meta["parents"])
+
+
+# __ Annotations _______
+
+
+def current_tags(meta: RunMeta, annotations: Annotations | None) -> list[str]:
+    """The run's tags: those of ``annotations.json`` once written, else those of ``run.json``.
+
+    Parameters
+    ----------
+    meta : RunMeta
+        A ``run.json`` object.
+    annotations : Annotations | None
+        Its ``annotations.json`` object; ``None`` before one is written.
+
+    Returns
+    -------
+    list[str]
+        In the order added.
+    """
+    return annotations["tags"] if annotations is not None else meta["tags"]
+
+
+def edited(
+    meta: RunMeta,
+    annotations: Annotations | None,
+    *,
+    add: Sequence[str],
+    remove: Sequence[str],
+    note: str | None,
+) -> Annotations:
+    """The annotations after an edit: ``add`` appended, ``remove`` dropped, ``note`` set.
+
+    Parameters
+    ----------
+    meta : RunMeta
+        A ``run.json`` object.
+    annotations : Annotations | None
+        The current ``annotations.json`` object; ``None`` before one is written.
+    add : Sequence[str]
+        Tags to append, unless present; a tag also in ``remove`` is dropped.
+    remove : Sequence[str]
+        Tags to drop.
+    note : str | None
+        The new note; ``None`` keeps the current one, empty clears it.
+
+    Returns
+    -------
+    Annotations
+        A new object; the inputs are unchanged.
+    """
+    tags = list(dict.fromkeys([*current_tags(meta, annotations), *add]))
+    current_note = annotations["note"] if annotations is not None else ""
+    return {
+        "tags": [tag for tag in tags if tag not in remove],
+        "note": current_note if note is None else note,
+    }

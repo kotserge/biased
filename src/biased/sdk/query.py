@@ -116,8 +116,13 @@ class StoredRun:
 
     @property
     def tags(self) -> list[str]:
-        """Its free labels."""
-        return self._reader.meta["tags"]
+        """Its free labels, as last edited (``biased tag``)."""
+        return self._reader.tags
+
+    @property
+    def note(self) -> str:
+        """Its note (``biased note``); empty without one."""
+        return self._reader.note
 
     @property
     def created(self) -> datetime:
@@ -345,8 +350,8 @@ def load(ref: str, root: str | os.PathLike[str] | None = None) -> StoredRun:
 def describe(run: RunReader, children: list[str]) -> dict[str, Any]:
     """A YAML-safe overview of ``run`` with ``children`` (the ids of its child runs).
 
-    Holds status, parents and children, the provenance of the latest segment, summary, files,
-    config and the traceback of a failed run.
+    Holds identity, tags and note, status, parents and children, the provenance of the latest
+    segment, summary, files, config and the traceback of a failed run.
 
     Parameters
     ----------
@@ -367,7 +372,8 @@ def describe(run: RunReader, children: list[str]) -> dict[str, Any]:
         "kind": run.meta["kind"],
         "state": str(run.state),
         "created": run.meta["created"],
-        "tags": run.meta["tags"],
+        "tags": run.tags,
+        "note": run.note,
         "parents": run.meta["parents"],
         "children": children,
         "segments": len(run.segments),
@@ -386,7 +392,7 @@ def describe(run: RunReader, children: list[str]) -> dict[str, Any]:
 def runs(root: str | os.PathLike[str] | None = None) -> pd.DataFrame:
     """One row per run, oldest first.
 
-    Columns ``id``, ``kind``, ``state``, ``created``, ``tags``, ``parents``, then the
+    Columns ``id``, ``kind``, ``state``, ``created``, ``tags``, ``note``, ``parents``, then the
     latest config flattened as ``config.<key>`` and the summary as ``summary.<metric>.<field>``.
 
     Parameters
@@ -414,7 +420,8 @@ def runs(root: str | os.PathLike[str] | None = None) -> pd.DataFrame:
                 "kind": meta["kind"],
                 "state": str(run.state),
                 "created": pd.Timestamp(meta["created"]),
-                "tags": meta["tags"],
+                "tags": run.tags,
+                "note": run.note,
                 "parents": [parent["id"] for parent in meta["parents"]],
                 **flatten(run.config(), "config."),
                 **flatten(run.summary(), "summary."),

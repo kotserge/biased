@@ -60,6 +60,13 @@ class RunMeta(TypedDict):
     directions: dict[str, str]
 
 
+class Annotations(TypedDict):
+    """``annotations.json``: replaced whole by each edit; its tags replace those of ``run.json``."""
+
+    tags: list[str]
+    note: str
+
+
 class Status(TypedDict):
     """``status.json``: replaced at every heartbeat and at the end of each segment."""
 

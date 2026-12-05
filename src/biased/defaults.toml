@@ -14,6 +14,8 @@ run_id_env = "BIASED_RUN_ID"
 run = "run.json"
 status = "status.json"
 summary = "summary.json"
+# Tags and a note set after the run was created; see `biased tag` and `biased note`
+annotations = "annotations.json"
 metrics = "metrics.jsonl"
 files = "files.jsonl"
 files_dir = "files"

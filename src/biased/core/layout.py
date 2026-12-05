@@ -20,6 +20,7 @@ class Layout:
     run: str
     status: str
     summary: str
+    annotations: str
     metrics: str
     files: str
     files_dir: str
@@ -146,6 +147,11 @@ class RunLayout:
     def summary(self) -> Path:
         """``summary.json``: last and best value per metric."""
         return self.dir / self.names.summary
+
+    @property
+    def annotations(self) -> Path:
+        """``annotations.json``: tags and note set after creation."""
+        return self.dir / self.names.annotations
 
     @property
     def metrics(self) -> Path:
