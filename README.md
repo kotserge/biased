@@ -86,6 +86,7 @@ biased show <id>       # state, lineage, provenance, summary, files and config
 biased rm <id>...      # delete runs, after a confirmation (-y skips it, -f allows orphaning children)
 biased tag <id> <tag>...   # add tags to a run (-d removes them)
 biased note <id> "<text>"  # set the note of a run ("" clears it)
+biased reproduce <id>      # a git worktree at the run's commit with its uncommitted changes applied
 biased tui             # browse and plot the runs
 ```
 
