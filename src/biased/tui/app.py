@@ -319,8 +319,10 @@ class Explorer(App[None]):
         Parameters
         ----------
         event : RunsTable.RowHighlighted
-            Its row key is the run id.
+            Its row key is the run id; rows of tables in the views are ignored.
         """
+        if not isinstance(event.data_table, RunsTable):
+            return
         run_id = event.row_key.value
         if run_id == self.highlighted:
             return
@@ -568,6 +570,7 @@ class Explorer(App[None]):
             smoothing=self.smoothing,
             load=self._load,
             colour=self._colour,
+            fields=self.fields,
         )
         self.view.draw(context)
         self._update_header()

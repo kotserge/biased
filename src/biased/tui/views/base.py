@@ -13,6 +13,7 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Input
 
+from biased.sdk.search import RunFields
 from biased.store.reader import Index, RunReader
 from biased.tui.widgets import ChartGrid, Scale
 
@@ -41,6 +42,8 @@ class Context:
         A run's streams, read so far.
     colour : Callable[[str], str]
         A run's colour, a ``[tui]`` ``palette`` name: its own while selected, else the first.
+    fields : RunFields
+        The runs' fields, as queries name them.
     """
 
     root: Path
@@ -52,6 +55,7 @@ class Context:
     smoothing: float
     load: Callable[[str], RunReader]
     colour: Callable[[str], str]
+    fields: RunFields
 
 
 class View(Vertical):

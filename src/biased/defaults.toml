@@ -95,7 +95,7 @@ max_grid = 6
 # Between the parts of the status bar
 separator = " • "
 # The views cycled by tab, by key: built in or installed (entry point group biased.views)
-views = ["overview", "metrics", "system", "logs"]
+views = ["overview", "compare", "metrics", "system", "logs"]
 
 # Binding id to keys, comma-separated, e.g. down = "j,down"; the ids are those of the Bindings
 [tui.keymap]

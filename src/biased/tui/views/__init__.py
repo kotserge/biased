@@ -10,13 +10,14 @@ chart view also needs its grid size in ``[tui.grids]``.
 from biased.core import plugins
 from biased.tui.settings import tui
 from biased.tui.views.base import View
+from biased.tui.views.compare import CompareView
 from biased.tui.views.logs import LogsView
 from biased.tui.views.metrics import MetricsView
 from biased.tui.views.overview import OverviewView
 from biased.tui.views.system import SystemView
 
 VIEWS: dict[str, type[View]] = {
-    view.key: view for view in (OverviewView, MetricsView, SystemView, LogsView)
+    view.key: view for view in (OverviewView, CompareView, MetricsView, SystemView, LogsView)
 }
 
 

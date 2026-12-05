@@ -27,6 +27,7 @@ from biased.tui.app import Explorer, terminal_theme
 from biased.tui.logtext import as_terminal_shows
 from biased.tui.series import smoothed
 from biased.tui.settings import tui
+from biased.tui.views.compare import CompareTable, CompareView, compared
 from biased.tui.views.metrics import MetricsView
 from biased.tui.views.overview import OverviewText, OverviewView, section, shorten
 from biased.tui.views.system import SystemView
@@ -100,7 +101,7 @@ async def test_views_and_vim_keys(
         await pilot.pause()
         assert app.screen.get_selected_text() == two_runs[1]
 
-        await pilot.press("tab")
+        await pilot.press("tab", "tab")
         assert isinstance(app.view, MetricsView)
         assert "[1-2 of 2]" in _header(app)
         await pilot.press("space", "j", "space")
@@ -152,14 +153,14 @@ async def test_views_and_vim_keys(
 
         # The overview scrolls with vim keys once it is taller than the terminal
         await pilot.resize_terminal(SIZE[0], 12)
-        await pilot.press("shift+tab", "j", "j")
+        await pilot.press("shift+tab", "shift+tab", "j", "j")
         assert app.query_one(ScrollPane).scroll_y == 2
         assert "[3-" in _header(app)
         # Only the metric charts use the x-axis
         assert "[x:" not in _text(app, "#status-left")
         await pilot.resize_terminal(*SIZE)
 
-        await pilot.press("tab", "tab")
+        await pilot.press("tab", "tab", "tab")
         assert isinstance(app.view, SystemView)
         assert "of 3]" in _header(app)
         await pilot.press("tab")
@@ -193,12 +194,53 @@ async def test_views_and_vim_keys(
     assert _snapshot(tmp_path) == before
 
 
+def test_compared_keeps_the_fields_that_differ() -> None:
+    runs = [{"id": "a", "lr": 0.1, "depth": 2}, {"id": "b", "lr": 0.2, "depth": 2, "seed": 1}]
+    assert compared(runs, differing_only=True) == [
+        ("id", ["a", "b"]),
+        ("lr", [0.1, 0.2]),
+        ("seed", [None, 1]),
+    ]
+    assert len(compared(runs, differing_only=False)) == 4
+    # One run has nothing to differ from, so every field shows
+    assert len(compared(runs[:1], differing_only=True)) == 3
+
+
+async def test_compare_shows_the_selected_runs_side_by_side_and_sorts_them(
+    tmp_path: Path, two_runs: list[str]
+) -> None:
+    app = Explorer(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("space", "j", "space", "tab")
+        assert isinstance(app.view, CompareView)
+        table = app.query_one(CompareTable)
+        columns = [str(column.label) for column in table.ordered_columns]
+        assert columns == ["field", *(run_id[-8:] for run_id in two_runs[::-1])]
+        rows = [str(row.key.value) for row in table.ordered_rows]
+        # The runs share their config, so only identity and summary differ
+        assert "summary.loss.last" in rows and "config.lr" not in rows
+        assert "2 runs" in _header(app)
+
+        # s sorts the runs by the field under the cursor, again reverses
+        await pilot.press("enter")
+        table.move_cursor(row=rows.index("summary.loss.last"))
+        await pilot.press("s")
+        assert [c.key.value for c in table.ordered_columns][1:] == two_runs[::-1]
+        await pilot.press("s")
+        assert [c.key.value for c in table.ordered_columns][1:] == two_runs
+        assert "sorted by summary.loss.last desc" in _header(app)
+        assert table.cursor_row == rows.index("summary.loss.last")
+
+        await pilot.press("a")
+        assert "config.lr" in [str(row.key.value) for row in table.ordered_rows]
+
+
 async def test_y_switches_the_charts_to_a_log_scale_without_values_up_to_zero(
     tmp_path: Path, two_runs: list[str]
 ) -> None:
     app = Explorer(tmp_path)
     async with app.run_test(size=SIZE) as pilot:
-        await pilot.press("tab")
+        await pilot.press("tab", "tab")
         assert isinstance(app.view, MetricsView)
         assert "[y: linear]" in _text(app, "#status-left")
 
@@ -223,7 +265,7 @@ async def test_x_cycles_the_smoothing_of_every_chart_line(
 ) -> None:
     app = Explorer(tmp_path)
     async with app.run_test(size=SIZE) as pilot:
-        await pilot.press("tab")
+        await pilot.press("tab", "tab")
         assert "[smoothing: 0]" in _text(app, "#status-left")
         await pilot.press("x", "x")
         assert app.smoothing == tui().smoothing[2]
@@ -439,7 +481,7 @@ async def test_the_keymap_rebinds_keys_and_the_help_shows_them(
     settings.reload()
     app = Explorer(tmp_path)
     async with app.run_test(size=SIZE) as pilot:
-        await pilot.press("w")
+        await pilot.press("w", "w")
         assert isinstance(app.view, MetricsView)
         await pilot.press("question_mark")
         assert isinstance(app.screen, HelpScreen)
