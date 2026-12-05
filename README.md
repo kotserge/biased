@@ -80,10 +80,10 @@ run.state, run.reason, run.tags, run.note, run.parents, run.children()
 ### Command line
 
 ```bash
-biased id              # a new run id
-biased ls              # one line per run under ./runs; filter with -w, sort with -s (-r: largest first)
-biased show <id>       # state, lineage, provenance, summary, files and config
-biased rm <id>...      # delete runs, after a confirmation (-y skips it, -f allows orphaning children)
+biased id                  # a new run id
+biased ls                  # one line per run under ./runs; filter with -w, sort with -s (-r: largest first)
+biased show <id>           # state, lineage, provenance, summary, files and config
+biased rm <id>...          # delete runs, after a confirmation (-y skips it, -f allows orphaning children)
 biased tree [<id>]         # runs as trees of parents and children; with an id, only its trees
 biased tag <id> <tag>...   # add tags to a run (-d removes them)
 biased note <id> "<text>"  # set the note of a run ("" clears it)
@@ -91,7 +91,7 @@ biased reproduce <id>      # a git worktree at the run's commit with its uncommi
 biased sync host:runs      # copy new and changed runs from another root with rsync (--no-files: no checkpoints)
 biased du [<id>...]        # disk usage per run: checkpoints, artifacts, logs and the rest
 biased gc                  # delete staged and orphaned files of runs not running (--failed: failed runs' checkpoints too)
-biased tui             # browse and plot the runs
+biased tui                 # browse and plot the runs
 ```
 
 ### Filtering runs
