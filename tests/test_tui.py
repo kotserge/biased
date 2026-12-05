@@ -529,6 +529,15 @@ async def test_rebuilding_the_run_list_never_shows_another_run(
         assert app.query_one(RunsTable).row_count == 2
 
 
+async def test_a_poll_after_the_app_closes_does_nothing(tmp_path: Path) -> None:
+    _fake_runs(tmp_path, 2)
+    app = Explorer(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+    # The interval timer can queue a poll that runs once the widgets are gone
+    app.poll()
+
+
 def test_index_reads_only_unfinished_statuses(tmp_path: Path) -> None:
     _fake_runs(tmp_path, 3)
     index = Index(tmp_path)

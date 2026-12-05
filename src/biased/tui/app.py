@@ -552,7 +552,10 @@ class Explorer(App[None]):
         return self.streams[run_id]
 
     def poll(self) -> None:
-        """Read what changed on disk and redraw the view if it changed."""
+        """Read what changed on disk and redraw the view if it changed; nothing once closing."""
+        # Textual clears is_running before it removes the screens, so a late poll finds no widgets
+        if not self.is_running:
+            return
         self._polls += 1
         changed = self.index.refresh()
         if changed or self._polls % self.settings.rebuild_every == 0:
