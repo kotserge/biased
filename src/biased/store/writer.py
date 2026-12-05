@@ -79,6 +79,53 @@ def make_run_dir(path: Path) -> None:
     path.mkdir(exist_ok=True)
 
 
+def handed_on(run_id: str, root: Path) -> set[str]:
+    """The files of the run ``run_id`` that a run under ``root`` names as its parent's.
+
+    Parameters
+    ----------
+    run_id : str
+        The parent run.
+    root : Path
+        The directory of run directories.
+
+    Returns
+    -------
+    set[str]
+        Paths relative to the parent's run directory, as in its ``files.jsonl``.
+    """
+    files = set()
+    for directory in run_dirs(root):
+        # Any format version: parents keep their shape across versions
+        meta = read_json(RunLayout(directory).run) or {}
+        for parent in meta.get("parents", []):
+            if parent["id"] == run_id and parent["file"] is not None:
+                files.add(parent["file"])
+    return files
+
+
+def delete_stored(run_dir: Path, path: str) -> None:
+    """Delete a stored file or directory, then its parent directories left empty.
+
+    Parameters
+    ----------
+    run_dir : Path
+        The run directory.
+    path : str
+        The stored path relative to ``run_dir``, as in ``files.jsonl``; it may be missing.
+    """
+    target = run_dir / path
+    if target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink(missing_ok=True)
+    files_dir = run_dir / layout().files_dir
+    for directory in target.parents:
+        if directory == files_dir or any(directory.iterdir()):
+            return
+        directory.rmdir()
+
+
 class RunWriter:
     """Create or resume the run ``run_id`` in ``dir``; :meth:`open` starts a segment.
 
@@ -482,35 +529,12 @@ class RunWriter:
         removed = [record for record in files if record["path"] not in kept]
         if not removed:
             return
-        handed_on = self._handed_on()
-        removed = [record for record in removed if record["path"] not in handed_on]
+        kept_for_children = handed_on(self.id, self.dir.parent)
+        removed = [record for record in removed if record["path"] not in kept_for_children]
 
         now = time.time()
         append_jsonl(
             self.layout.files, [record | {"time": now, "removed": True} for record in removed]
         )
         for record in removed:
-            self._delete(self.dir / record["path"])
-
-    def _handed_on(self) -> set[str]:
-        """The files of this run that a run under the same root names as its parent's."""
-        files = set()
-        for directory in run_dirs(self.dir.parent):
-            # Any format version: parents keep their shape across versions
-            meta = read_json(RunLayout(directory).run) or {}
-            for parent in meta.get("parents", []):
-                if parent["id"] == self.id and parent["file"] is not None:
-                    files.add(parent["file"])
-        return files
-
-    def _delete(self, path: Path) -> None:
-        """Delete a stored file or directory, then its parent directories left empty."""
-        if path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink(missing_ok=True)
-        files_dir = self.dir / layout().files_dir
-        for directory in path.parents:
-            if directory == files_dir or any(directory.iterdir()):
-                return
-            directory.rmdir()
+            delete_stored(self.dir, record["path"])
