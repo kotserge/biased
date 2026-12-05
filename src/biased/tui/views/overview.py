@@ -1,12 +1,15 @@
 """The overview."""
 
+import re
 import textwrap
 from collections.abc import Mapping
 from typing import Any
 
 from rich.text import Text
+from textual import events
 from textual.app import ComposeResult
-from textual.geometry import Size
+from textual.geometry import Offset, Size
+from textual.selection import Selection
 from textual.widget import Widget
 
 from biased.sdk.query import describe, flatten
@@ -19,6 +22,8 @@ ELLIPSIS = "..."
 GAP = 2
 # Values fold to at least this many columns, however narrow the pane
 MIN_VALUE_WIDTH = 10
+DOUBLE_CLICK = 2
+WORD = re.compile(r"\S+")
 
 
 def shorten(key: str, width: int) -> str:
@@ -176,6 +181,29 @@ class OverviewText(Widget):
             text.append("\n".join(lines), style="red")
         text.rstrip()
         return text
+
+    def on_click(self, event: events.Click) -> None:
+        """Select the word under a double-click, where Textual selects the whole widget.
+
+        A double-click on blank space keeps Textual's selection of the whole text.
+
+        Parameters
+        ----------
+        event : events.Click
+            The click; only the second of a chain acts.
+        """
+        offset = event.get_content_offset(self)
+        if event.chain != DOUBLE_CLICK or offset is None:
+            return
+        lines = self.text(self.size.width).plain.splitlines()
+        if offset.y >= len(lines):
+            return
+        for word in WORD.finditer(lines[offset.y]):
+            if word.start() <= offset.x < word.end():
+                start, end = Offset(word.start(), offset.y), Offset(word.end(), offset.y)
+                self.screen.selections = {self: Selection(start, end)}
+                event.prevent_default()
+                return
 
     def render(self) -> Text:
         """The overview at the widget's width.

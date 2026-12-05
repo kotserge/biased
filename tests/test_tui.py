@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
+from textual import events
 from textual.geometry import Offset, Region
 from textual.selection import Selection
 from textual.widgets import Input, Label, Static
@@ -89,6 +90,15 @@ async def test_views_and_vim_keys(
         app.screen.selections = {overview: Selection(Offset(column, row), end)}
         await pilot.press("ctrl+c")
         assert app.clipboard == two_runs[1]
+
+        # A double-click selects the word under it, not the whole overview
+        app.screen.clear_selection()
+        x, y = overview.region.x + column + 1, overview.region.y + row
+        overview.post_message(
+            events.Click(overview, column + 1, row, 0, 0, 1, False, False, False, x, y, chain=2)
+        )
+        await pilot.pause()
+        assert app.screen.get_selected_text() == two_runs[1]
 
         await pilot.press("tab")
         assert isinstance(app.view, MetricsView)
