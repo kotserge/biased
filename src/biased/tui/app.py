@@ -19,7 +19,7 @@ from textual.widgets import ContentSwitcher, Input, Static
 
 from biased.core.clock import age
 from biased.core.rules import State
-from biased.sdk.search import matcher
+from biased.sdk.search import RunFields, parse
 from biased.store.reader import Index, RunReader
 from biased.tui.series import STEP, axes
 from biased.tui.settings import tui
@@ -110,7 +110,7 @@ class Explorer(App[None]):
         Binding(
             "slash",
             "filter",
-            "Filter the runs, or the charts of the open view, by regex",
+            "Filter the runs by field terms (state=failed) and regex, or the charts by regex",
             id="filter",
         ),
         Binding(
@@ -141,6 +141,7 @@ class Explorer(App[None]):
         self.views = views()
         self.index = Index(root)
         self.streams: dict[str, RunReader] = {}
+        self.fields = RunFields()
         self.highlighted: str | None = None
         # The selected runs, in the order selected, to the colour each keeps while selected
         self.selected: dict[str, str] = {}
@@ -164,7 +165,7 @@ class Explorer(App[None]):
             with Vertical(id="runs-pane"):
                 yield Static(id="runs-header", classes="header")
                 yield Input(
-                    placeholder="filter runs: regex over id, kind and tags",
+                    placeholder="filter runs: key<op>value terms (config.lr<1e-3), else regex",
                     id="runs-filter",
                     classes="filter",
                 )
@@ -246,11 +247,11 @@ class Explorer(App[None]):
         """
         table = self.query_one(RunsTable)
         text = self.query_one("#runs-filter", Input).value
-        match = matcher(text)
+        query = parse(text)
         entries = [
             e
             for e in self.index.entries.values()
-            if any(match(field) for field in (e.id, e.meta["kind"], *e.tags))
+            if query.matches(self.fields.of(e, query.sections))
         ]
         with table.prevent(RunsTable.RowHighlighted):
             table.clear()

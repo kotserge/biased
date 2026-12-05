@@ -410,6 +410,14 @@ async def test_rebuilding_the_run_list_never_shows_another_run(
         await pilot.pause()
         assert app.highlighted == first
 
+        # Field terms filter on the config and summary
+        app.query_one("#runs-filter", Input).value = "summary.loss.last<0 state=finished"
+        await pilot.pause()
+        assert app.query_one(RunsTable).row_count == 0
+        app.query_one("#runs-filter", Input).value = "state=finished"
+        await pilot.pause()
+        assert app.query_one(RunsTable).row_count == 2
+
 
 def test_index_reads_only_unfinished_statuses(tmp_path: Path) -> None:
     _fake_runs(tmp_path, 3)

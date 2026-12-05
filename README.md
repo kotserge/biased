@@ -81,13 +81,25 @@ run.state, run.reason, run.tags, run.note, run.parents, run.children()
 
 ```bash
 biased id              # a new run id
-biased ls              # one line per run under ./runs
+biased ls              # one line per run under ./runs; filter with -w, sort with -s (-r: largest first)
 biased show <id>       # state, lineage, provenance, summary, files and config
 biased rm <id>...      # delete runs, after a confirmation (-y skips it, -f allows orphaning children)
 biased tag <id> <tag>...   # add tags to a run (-d removes them)
 biased note <id> "<text>"  # set the note of a run ("" clears it)
 biased tui             # browse and plot the runs
 ```
+
+### Filtering runs
+
+`biased ls -w` and the explorer's run filter (`/`) take the same query: words of the form `key<op>value` are terms every run must pass, the other words a regex over id, kind, tags and note.
+
+```bash
+biased ls -w "config.lr<1e-3 state=finished tags=sweep" -s summary.val/loss.best
+```
+
+Keys are `id`, `kind`, `state`, `created`, `tags`, `note`, `parents`, `config.<key>` and `summary.<metric>.<last|best|last_step|best_step>`, as `biased.runs()` names its columns.
+Operators are `=`, `!=`, `<`, `<=`, `>`, `>=` and `~` (regex search); two numbers compare as numbers, anything else as text, case ignored.
+A list such as `tags` passes when an item does, and `!=` when none equals; a run without the key fails the term.
 
 ### Settings
 

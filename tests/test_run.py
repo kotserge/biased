@@ -179,6 +179,25 @@ def test_cli_lists_and_shows(tmp_path: Path, capsys: pytest.CaptureFixture[str])
         cli_main(["ls", "--root", str(tmp_path / "missing")])
 
 
+def test_cli_ls_filters_and_sorts_by_fields(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ids = []
+    for lr, loss in ((1e-2, 0.5), (1e-3, 0.2), (1e-4, 0.3)):
+        with biased.start(tmp_path, config={"lr": lr}, directions={"loss": "min"}) as run:
+            run.log({"loss": loss}, step=1)
+        ids.append(run.id)
+    root = ["--root", str(tmp_path)]
+
+    cli_main(["ls", "--where", "config.lr<5e-3", "--sort", "summary.loss.best", *root])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split()[-1] == "SUMMARY.LOSS.BEST"
+    assert [line.split()[0] for line in lines[1:]] == [ids[1], ids[2]]
+    assert lines[1].split()[-1] == "0.2"
+    cli_main(["ls", "-s", "config.lr", "-r", *root])
+    assert [line.split()[0] for line in capsys.readouterr().out.splitlines()[1:]] == ids
+
+
 def test_cli_rm_deletes_after_confirmation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
