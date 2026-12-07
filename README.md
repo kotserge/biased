@@ -2,6 +2,8 @@
 
 A local, file-based run logger for machine learning projects, with a terminal explorer.
 
+Note, this is a proof of concept tool mostly trimmed for my personal, hacky, use. 
+
 ## Installation
 
 ```bash
