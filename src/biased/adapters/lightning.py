@@ -104,8 +104,9 @@ class Logger(LightningLogger):
 class Checkpoint(LightningCheckpoint):
     """Store a checkpoint every ``every`` optimizer steps, or after each validation of ``monitor``.
 
-    A checkpoint is also stored at the end of training. Every rank must call
-    ``trainer.save_checkpoint``; the run's writer stores the file.
+    A checkpoint is also stored at the end of training, and after the batch during which any
+    rank's run got the stop signal (:attr:`~biased.sdk.run.Run.stop_requested`); training then
+    stops. Every rank must call ``trainer.save_checkpoint``; the run's writer stores the file.
 
     Parameters
     ----------
@@ -158,7 +159,7 @@ class Checkpoint(LightningCheckpoint):
     def on_train_batch_end(
         self, trainer: Trainer, pl_module: LightningModule, outputs: Any, batch: Any, batch_idx: int
     ) -> None:
-        """Store at every multiple of ``every``, when given.
+        """Store and stop on a stop request, else store at every multiple of ``every``, when given.
 
         Parameters
         ----------
@@ -173,6 +174,10 @@ class Checkpoint(LightningCheckpoint):
         batch_idx : int
             The batch's index in the epoch; unused.
         """
+        if trainer.strategy.reduce_boolean_decision(self.run.stop_requested, all=False):
+            self._save(trainer)
+            trainer.should_stop = True
+            return
         if self.every is not None and trainer.global_step % self.every == 0:
             self._save(trainer)
 

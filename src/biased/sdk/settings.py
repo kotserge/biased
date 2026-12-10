@@ -10,6 +10,7 @@ class SdkSettings:
     """The ``[sdk]`` settings; see ``defaults.toml``."""
 
     flush_interval: float
+    stop_signal: str
 
 
 def sdk() -> SdkSettings:

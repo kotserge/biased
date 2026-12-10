@@ -55,6 +55,27 @@ Without `run_id`, a run takes its id from `$BIASED_RUN_ID`, else a new one, so a
 BIASED_RUN_ID=$(biased id) sbatch --requeue train.sh
 ```
 
+`SIGTERM` ends a run `interrupted` at once, without a checkpoint.
+To checkpoint before a time limit, have the scheduler send `SIGUSR1` (`[sdk] stop_signal`) ahead of it: `run.stop_requested` turns true, and the run ends `interrupted` once you save and leave the `with` block.
+`session.checkpoint` of the Lightning adapter does this after the current batch; as the run holds the signal, Lightning's SLURM auto-requeue does not fire.
+
+```python
+for step in range(run.step + 1, steps + 1):
+    train_step()
+    if run.stop_requested:
+        run.save_checkpoint(save(model), step=step)
+        break
+```
+
+A job reaching its time limit is not requeued by `--requeue`; the job script requeues an interrupted run:
+
+```bash
+#SBATCH --signal=USR1@120  # to the job steps (srun), 2 minutes ahead; B:USR1 signals the batch shell only
+srun python train.py
+python -c 'import biased, os, sys; sys.exit(biased.load(os.environ["BIASED_RUN_ID"]).state != "interrupted")' \
+  && scontrol requeue "$SLURM_JOB_ID"
+```
+
 ### Lightning
 
 ```python

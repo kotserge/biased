@@ -72,6 +72,19 @@ def test_sigterm_is_interrupted(tmp_path: Path) -> None:
     assert run.reason == "SIGTERM"
 
 
+def test_stop_signal_saves_and_is_interrupted(tmp_path: Path) -> None:
+    run_id = biased.new_id()
+    process = start_toy(tmp_path, run_id, 3, "stop")
+    wait_for_line(process, "waiting")
+    process.send_signal(signal.SIGUSR1)
+    assert process.wait(WAIT) == 0
+
+    run = biased.load(run_id, tmp_path)
+    assert run.state is biased.State.INTERRUPTED
+    assert run.reason == "SIGUSR1"
+    assert run.checkpoint().path.read_text() == "weights at 3\n"
+
+
 def test_sigkill_is_dead_after_the_heartbeat_timeout(tmp_path: Path) -> None:
     run_id = biased.new_id()
     process = start_toy(tmp_path, run_id, 3, "hang")

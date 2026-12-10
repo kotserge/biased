@@ -1,10 +1,12 @@
 """The Lightning adapter: a run, its resume from the latest checkpoint, a child, monitoring."""
 
+import os
+import signal
 from collections.abc import Sequence
 from pathlib import Path
 
 import torch
-from lightning import LightningModule, Trainer
+from lightning import Callback, LightningModule, Trainer
 from torch.utils.data import DataLoader, TensorDataset
 
 import biased
@@ -107,3 +109,44 @@ def test_a_monitored_checkpoint_follows_each_validation(tmp_path: Path) -> None:
     # Each checkpoint records the validation of its own step
     assert [f.value for f in files] == [metrics[f.step] for f in files]
     assert run.checkpoint(at="best").value == metrics.min()
+
+
+class StopAt(Callback):
+    """Send this process the stop signal after optimizer step ``step``."""
+
+    def __init__(self, step: int) -> None:
+        self.step = step
+
+    def on_train_batch_end(
+        self,
+        trainer: Trainer,
+        pl_module: LightningModule,
+        outputs: object,
+        batch: object,
+        batch_idx: int,
+    ) -> None:
+        """Signal once ``trainer.global_step`` reaches ``step``."""
+        if trainer.global_step == self.step:
+            os.kill(os.getpid(), signal.SIGUSR1)
+
+
+def test_a_stop_signal_saves_and_stops_after_the_batch(tmp_path: Path) -> None:
+    with start(tmp_path, run_id=biased.new_id()) as session:
+        trainer = Trainer(
+            max_steps=6,
+            logger=session.logger,
+            callbacks=[StopAt(3), session.checkpoint(every=EVERY)],
+            accelerator="cpu",
+            devices=1,
+            log_every_n_steps=1,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+        )
+        trainer.fit(Toy())
+        run_id = session.run.id
+
+    run = biased.load(run_id, tmp_path)
+    assert run.state is biased.State.INTERRUPTED
+    assert run.reason == "SIGUSR1"
+    assert list(run.metrics()["step"]) == [1, 2, 3]
+    assert [f.step for f in run.checkpoints()] == [3]

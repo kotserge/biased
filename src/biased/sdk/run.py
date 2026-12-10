@@ -1,8 +1,8 @@
 """Writing a run: :func:`start` opens one as a context manager, one segment per process lifetime.
 
 The process policy around :class:`~biased.store.writer.RunWriter`: ranks, the run id of child
-processes, SIGTERM, the final state of an exception, a background flush and heartbeat, and the
-collectors of :mod:`biased.collect`.
+processes, SIGTERM and the stop signal, the final state of an exception, a background flush and
+heartbeat, and the collectors of :mod:`biased.collect`.
 """
 
 import logging
@@ -141,6 +141,7 @@ class Run:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._signal: int | None = None
+        self._stop_signal: int | None = None
         self._stack: ExitStack | None = None
 
     @property
@@ -157,6 +158,14 @@ class Run:
     def step(self) -> int:
         """The segment's last logged step, else the step it resumed from (also before ``with``)."""
         return self.writer.step if self.segment >= 0 else self._resumed_from
+
+    @property
+    def stop_requested(self) -> bool:
+        """Whether ``[sdk]`` ``stop_signal`` arrived: save a checkpoint and leave the ``with``.
+
+        The run then ends ``interrupted``, with the signal's name as its reason.
+        """
+        return self._stop_signal is not None
 
     @property
     def resume_checkpoint(self) -> Path | None:
@@ -180,7 +189,7 @@ class Run:
             self.writer.claim()
         with ExitStack() as stack:
             # Unwound in reverse, also when a later step fails: the status before the log closes
-            self._handle_sigterm(stack)
+            self._handle_signals(stack)
             stack.enter_context(self._capturing())
             if self.is_writer:
                 self._export_id(stack)
@@ -206,7 +215,8 @@ class Run:
     def _outcome(self, exc: BaseException | None) -> tuple[State, str | None, str | None]:
         """The final state, its reason and the traceback of a failure.
 
-        A received signal wins over the exception it raised.
+        A received SIGTERM wins over the exception it raised; the stop signal only marks a
+        normal exit as interrupted.
 
         Parameters
         ----------
@@ -225,6 +235,8 @@ class Run:
         if self._signal is not None:
             return State.INTERRUPTED, signal.Signals(self._signal).name, None
         if exc is None or (isinstance(exc, SystemExit) and exc.code in (0, None)):
+            if self._stop_signal is not None:
+                return State.INTERRUPTED, signal.Signals(self._stop_signal).name, None
             return State.FINISHED, None, None
         if isinstance(exc, KeyboardInterrupt):
             return State.INTERRUPTED, "KeyboardInterrupt", None
@@ -311,22 +323,36 @@ class Run:
         os.environ[name] = self.id
         stack.callback(_restore_env, name, previous)
 
-    def _handle_sigterm(self, stack: ExitStack) -> None:
-        """Turn SIGTERM into an interrupted run until ``stack`` unwinds; main thread only.
+    def _handle_signals(self, stack: ExitStack) -> None:
+        """Until ``stack`` unwinds, handle SIGTERM and the stop signal; main thread only.
+
+        SIGTERM exits at once as an interrupted run; ``[sdk]`` ``stop_signal`` only sets
+        :attr:`stop_requested`.
 
         Parameters
         ----------
         stack : ExitStack
-            Unwinding it restores the previous handler.
-        """
+            Unwinding it restores the previous handlers.
+
+        Raises
+        ------
+        KeyError
+            When ``stop_signal`` names no signal.
+        """  # noqa: DOC502
         if threading.current_thread() is not threading.main_thread():
             return
-        previous = signal.signal(signal.SIGTERM, self._on_signal)
+        previous = signal.signal(signal.SIGTERM, self._on_sigterm)
         stack.callback(signal.signal, signal.SIGTERM, previous or signal.SIG_DFL)
+        stop = signal.Signals[sdk().stop_signal]
+        previous = signal.signal(stop, self._on_stop_signal)
+        stack.callback(signal.signal, stop, previous or signal.SIG_DFL)
 
-    def _on_signal(self, signum: int, frame: FrameType | None) -> None:
+    def _on_sigterm(self, signum: int, frame: FrameType | None) -> None:
         self._signal = signum
         raise SystemExit(128 + signum)
+
+    def _on_stop_signal(self, signum: int, frame: FrameType | None) -> None:
+        self._stop_signal = signum
 
     def _flush_loop(self) -> None:
         last_heartbeat = time.monotonic()

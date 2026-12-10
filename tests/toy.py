@@ -1,7 +1,8 @@
 """A toy training script for the tests: ``python toy.py <root> <id> <steps> <mode>``.
 
-``mode`` is ``finish``, ``raise`` (an exception at the last step) or ``hang`` (sleep after the
-last step until killed). Saves a checkpoint every 5 steps; an existing run resumes from its
+``mode`` is ``finish``, ``raise`` (an exception at the last step), ``hang`` (sleep after the
+last step until killed) or ``stop`` (wait after the last step for a stop request, then save a
+checkpoint). Saves a checkpoint every 5 steps; an existing run resumes from its
 latest checkpoint.
 """
 
@@ -11,6 +12,8 @@ import time
 import biased
 
 CHECKPOINT_EVERY = 5
+# Seconds between checks of a stop request
+STOP_POLL = 0.05
 
 
 def main() -> None:
@@ -31,6 +34,13 @@ def main() -> None:
         if mode == "hang":
             print("hanging", flush=True)
             time.sleep(600)
+        if mode == "stop":
+            print("waiting", flush=True)
+            while not run.stop_requested:
+                time.sleep(STOP_POLL)
+            path = run.staging(f"step-{run.step}.txt")
+            path.write_text(f"weights at {run.step}\n")
+            run.save_checkpoint(path, move=True)
 
 
 if __name__ == "__main__":

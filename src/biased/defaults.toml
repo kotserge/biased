@@ -41,6 +41,8 @@ keep_checkpoints = ["latest", "best"]
 [sdk]
 # Seconds between flushes of buffered metrics and summary.json
 flush_interval = 2.0
+# The signal name that sets Run.stop_requested, such as a scheduler's warning before the time limit
+stop_signal = "SIGUSR1"
 
 [state]
 # A running run is dead after this many heartbeat intervals without one
