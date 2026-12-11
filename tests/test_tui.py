@@ -238,6 +238,22 @@ async def test_compare_shows_the_selected_runs_side_by_side_and_sorts_them(
         assert "config.lr" in [str(row.key.value) for row in table.ordered_rows]
 
 
+async def test_compare_keeps_its_scroll_across_redraws(tmp_path: Path, two_runs: list[str]) -> None:
+    app = Explorer(tmp_path)
+    async with app.run_test(size=(60, 12)) as pilot:
+        await pilot.press("space", "j", "space", "tab", "a", "enter")
+        table = app.query_one(CompareTable)
+        await pilot.pause()
+        assert table.max_scroll_x > 0 and table.max_scroll_y > 0
+        table.scroll_to(table.max_scroll_x, table.max_scroll_y, animate=False)
+        await pilot.pause()
+        before = table.scroll_offset
+
+        app.redraw()
+        await pilot.pause()
+        assert table.scroll_offset == before
+
+
 def test_aggregate_averages_lines_within_their_own_range() -> None:
     xs, mean, std = aggregate([([0, 2], [0.0, 2.0]), ([1, 2, 3], [3.0, 4.0, 5.0]), ([], [])])
     assert xs == [0, 1, 2, 3]

@@ -177,6 +177,7 @@ class CompareView(View):
         current = None
         if table.row_count:
             current = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+        scroll_x, scroll_y = table.scroll_x, table.scroll_y
         table.clear(columns=True)
         table.add_column(FIELD, key=FIELD)
         for run_id in runs:
@@ -187,4 +188,6 @@ class CompareView(View):
             texts = [Text(cell(value), style="bold" if sorted_by else "") for value in values]
             table.add_row(Text(key, style="bold" if sorted_by else "dim"), *texts, key=key)
         if current is not None and current in table.rows:
-            table.move_cursor(row=table.get_row_index(current))
+            table.move_cursor(row=table.get_row_index(current), scroll=False)
+        # clear() scrolls home; the new rows' size is known only after the next refresh
+        table.call_after_refresh(table.scroll_to, scroll_x, scroll_y, animate=False)
